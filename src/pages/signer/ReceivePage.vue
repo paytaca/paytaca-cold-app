@@ -105,15 +105,32 @@
             </button>
           </div>
 
-          <div class="pair-qr">
+          <div class="receive-qr-nav">
+            <button
+              type="button"
+              class="receive-qr-nav__btn"
+              :disabled="isFirstAddress"
+              :aria-label="$t('receive.addresses.previous_address_aria')"
+              @click="stepAddress(-1)"
+            >
+              <q-icon name="chevron_left" />
+            </button>
             <div class="pc-qr-frame receive-qr-frame">
               <BitjsonQrCode
                 :contents="selectedDisplayAddress"
                 :icon-src="selectedQrIcon"
-                :size="256"
+                :size="210"
                 :label="$t('receive.addresses.qr_label')"
               />
             </div>
+            <button
+              type="button"
+              class="receive-qr-nav__btn"
+              :aria-label="$t('receive.addresses.next_address_aria')"
+              @click="stepAddress(1)"
+            >
+              <q-icon name="chevron_right" />
+            </button>
           </div>
 
           <div class="receive-address">
@@ -233,10 +250,30 @@ const selectedAddress = computed(
 )
 const selectedDisplayAddress = computed(() => formatAddress(selectedAddress.value.address))
 const selectedQrIcon = computed(() => (addressFormat.value === 'token' ? TOKEN_LOGO : BCH_LOGO))
+const isFirstAddress = computed(() => page.value === 0 && selectedIndex.value === 0)
 
 function formatAddress(address: string): string {
   if (!address) return ''
   return addressFormat.value === 'token' ? toTokenAwareAddress(address) : address
+}
+
+function stepAddress(direction: -1 | 1): void {
+  const count = receiveAddresses.value.length
+  if (direction === 1) {
+    if (selectedIndex.value < count - 1) {
+      selectedIndex.value += 1
+    } else {
+      page.value += 1
+      selectedIndex.value = 0
+    }
+    return
+  }
+  if (selectedIndex.value > 0) {
+    selectedIndex.value -= 1
+  } else if (page.value > 0) {
+    page.value -= 1
+    selectedIndex.value = Math.max(receiveAddresses.value.length - 1, 0)
+  }
 }
 const pageRangeLabel = computed(() => {
   const start = pageStart.value
@@ -333,6 +370,93 @@ async function copy(text: string, successMessage: string): Promise<void> {
 
 .pair-qr .pc-qr-frame {
   padding: 12px;
+}
+
+.receive-qr-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 0 2px;
+}
+
+.receive-qr-nav .receive-qr-frame {
+  padding: 10px;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: calc(100% - 88px);
+}
+
+.receive-qr-nav__btn {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, var(--pc-brand) 24%, transparent);
+  background: color-mix(in srgb, var(--pc-brand) 9%, transparent);
+  color: var(--pc-brand-deep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease, opacity 0.16s ease, transform 0.12s ease;
+}
+
+.receive-qr-nav__btn:hover:not(:disabled) {
+  background: var(--pc-gradient);
+  border-color: transparent;
+  color: #fff;
+}
+
+.receive-qr-nav__btn:active:not(:disabled) {
+  transform: scale(0.93);
+}
+
+.receive-qr-nav__btn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pc-brand) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.receive-qr-nav__btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.receive-qr-nav__btn .q-icon {
+  font-size: 24px;
+}
+
+.body--dark .receive-qr-nav__btn {
+  color: #9dd4ff;
+  background: rgba(66, 165, 245, 0.14);
+  border-color: rgba(66, 165, 245, 0.3);
+}
+
+.body--dark .receive-qr-nav__btn:hover:not(:disabled) {
+  background: var(--pc-gradient);
+  border-color: transparent;
+  color: #fff;
+}
+
+@media (max-width: 360px) {
+  .receive-qr-nav {
+    gap: 6px;
+  }
+
+  .receive-qr-nav .receive-qr-frame {
+    max-width: calc(100% - 72px);
+  }
+
+  .receive-qr-nav__btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .receive-qr-nav__btn .q-icon {
+    font-size: 21px;
+  }
 }
 
 .pair-meta {

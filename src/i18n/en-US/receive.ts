@@ -35,8 +35,10 @@ const receive = {
   addresses: {
     title: 'Receive Bitcoin Cash',
     description:
-      'Share this address from your watch-only wallet. Only receive funds to addresses derived from this account.',
+      'Scan address to receive BCH',
     qr_label: 'Receive address QR code',
+    previous_address_aria: 'Show previous address',
+    next_address_aria: 'Show next address',
     format_group_aria: 'Address format',
     format_bch: 'Bitcoin Cash',
     format_token: 'Token Address',
