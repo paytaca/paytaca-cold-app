@@ -9,13 +9,12 @@
           <span class="wallet-card__eyebrow">Active wallet</span>
           <span class="pc-badge pc-badge--airgapped">
             <q-icon name="shield" />
-            Airgapped
           </span>
         </div>
 
         <div class="wallet-card__main">
           <div class="wallet-card__icon">
-            <q-icon name="currency_bitcoin" />
+            <q-icon name="wallet" />
           </div>
           <div class="pc-grow">
             <div class="wallet-card__name">{{ wallet.name }}</div>
