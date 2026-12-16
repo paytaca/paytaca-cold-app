@@ -1,4 +1,6 @@
 import common from './common'
+import home from './home'
+import navigation from './navigation'
 import receive from './receive'
 import settings from './settings'
 
@@ -8,6 +10,8 @@ import settings from './settings'
  */
 const enUS = {
   common,
+  home,
+  navigation,
   receive,
   settings
 } as const

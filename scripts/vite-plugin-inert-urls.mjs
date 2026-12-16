@@ -22,6 +22,12 @@ export function inertUrlLiterals() {
         // Vue warning helper: documentation prefix only, never requested.
         code = code.split('https://vuejs.org/error-reference/#runtime-').join('vue-error-')
 
+        // Rolldown's CommonJS interop error message links to documentation; it
+        // is text inside an Error, never fetched.
+        code = code
+          .split('https://rolldown.rs/in-depth/bundling-cjs#require-external-modules')
+          .join('rolldown-docs:bundling-cjs-require-external-modules')
+
         // XML namespace identifiers (SVG, XLink, MathML, XHTML). Rebuild the
         // same string at runtime from two pieces so the literal is not a URL.
         code = code.replace(

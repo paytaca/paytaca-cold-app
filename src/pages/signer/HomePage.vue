@@ -1,15 +1,32 @@
 <template>
   <div class="pc-page home-page">
     <template v-if="wallet">
-      <section class="wallet-card" aria-label="Active cold wallet">
+      <section class="wallet-card" :aria-label="$t('home.wallet_card.aria_label')">
         <div class="wallet-card__glow wallet-card__glow--one" />
         <div class="wallet-card__glow wallet-card__glow--two" />
 
         <div class="wallet-card__top">
-          <span class="wallet-card__eyebrow">Active wallet</span>
-          <span class="pc-badge pc-badge--airgapped">
-            <q-icon name="shield" />
-          </span>
+          <span class="wallet-card__eyebrow">{{ $t('home.wallet_card.eyebrow') }}</span>
+          <div class="wallet-card__switcher" role="group" :aria-label="$t('home.wallet_card.switcher_aria')">
+            <button
+              type="button"
+              class="wallet-card__switch"
+              :disabled="!canSwitchWallet"
+              :aria-label="$t('home.wallet_card.previous_wallet_aria')"
+              @click="switchWallet(-1)"
+            >
+              <q-icon name="chevron_left" />
+            </button>
+            <button
+              type="button"
+              class="wallet-card__switch"
+              :disabled="!canSwitchWallet"
+              :aria-label="$t('home.wallet_card.next_wallet_aria')"
+              @click="switchWallet(1)"
+            >
+              <q-icon name="chevron_right" />
+            </button>
+          </div>
         </div>
 
         <div class="wallet-card__main">
@@ -18,7 +35,7 @@
           </div>
           <div class="pc-grow">
             <div class="wallet-card__name">{{ wallet.name }}</div>
-            <div class="wallet-card__source">{{ sourceLabel }} · Mainnet</div>
+            <div class="wallet-card__source">{{ $t('home.wallet_card.source_line', { source: sourceLabel }) }}</div>
           </div>
         </div>
 
@@ -26,58 +43,71 @@
 
         <div class="wallet-card__meta">
           <div>
-            <span class="wallet-card__meta-label">Master fingerprint</span>
+            <span class="wallet-card__meta-label">{{ $t('home.wallet_card.master_fingerprint') }}</span>
             <span class="wallet-card__meta-value mono">{{ wallet.fingerprint }}</span>
           </div>
           <div class="wallet-card__meta-right">
-            <span class="wallet-card__meta-label">Derivation</span>
+            <span class="wallet-card__meta-label">{{ $t('home.wallet_card.derivation') }}</span>
             <span class="wallet-card__meta-value mono">m/44'/145'/0'</span>
           </div>
         </div>
 
         <div class="wallet-card__address">
-          <span class="wallet-card__meta-label">First receive address</span>
+          <span class="wallet-card__meta-label">{{ $t('home.wallet_card.first_receive_address') }}</span>
           <span class="wallet-card__address-value mono">{{ wallet.firstAddress }}</span>
         </div>
       </section>
 
       <div class="home-actions">
-        <button type="button" class="scan-btn" @click="router.push('/scan')">
-          <span class="scan-btn__icon"><q-icon name="qr_code_scanner" /></span>
+        <router-link to="/scan" class="home-banner">
+          <span class="home-banner__icon"><q-icon name="qr_code_scanner" /></span>
           <span class="pc-grow">
-            <span class="scan-btn__title">Scan Unsigned PSBT</span>
-            <span class="scan-btn__hint">Scan the animated QR shown in Paytaca</span>
+            <span class="home-banner__title">{{ $t('home.actions.scan_button') }}</span>
+            <span class="home-banner__hint">{{ $t('home.actions.scan_hint') }}</span>
           </span>
-          <q-icon name="arrow_forward" class="scan-btn__arrow" />
-        </button>
+          <q-icon name="chevron_right" class="home-banner__arrow" />
+        </router-link>
 
-        <button type="button" class="pc-btn pc-btn--ghost pc-btn--block" @click="router.push('/receive')">
-          <q-icon name="qr_code_2" />
-          Show xPub / Receive QR
-        </button>
+        <router-link :to="{ path: '/receive' }" class="home-banner">
+          <span class="home-banner__icon"><q-icon name="qr_code_2" /></span>
+          <span class="pc-grow">
+            <span class="home-banner__title">{{ $t('home.actions.export_wallet_button') }}</span>
+            <span class="home-banner__hint">{{ $t('home.actions.export_wallet_hint') }}</span>
+          </span>
+          <q-icon name="chevron_right" class="home-banner__arrow" />
+        </router-link>
+
+        <router-link :to="{ path: '/receive', query: { tab: 'receive' } }" class="home-banner">
+          <span class="home-banner__icon"><q-icon name="call_received" /></span>
+          <span class="pc-grow">
+            <span class="home-banner__title">{{ $t('home.actions.receive_shortcut.title') }}</span>
+            <span class="home-banner__hint">{{ $t('home.actions.receive_shortcut.hint') }}</span>
+          </span>
+          <q-icon name="chevron_right" class="home-banner__arrow" />
+        </router-link>
       </div>
 
       <section class="pc-section-card how-card">
-        <div class="pc-section-label">How signing works</div>
+        <div class="pc-section-label">{{ $t('home.guide.title') }}</div>
         <ol class="how-list">
           <li>
             <span class="how-step">1</span>
-            <span><strong>Scan</strong> the unsigned transaction QR from Paytaca.</span>
+            <span>{{ $t('home.guide.step_scan') }}</span>
           </li>
           <li>
             <span class="how-step">2</span>
-            <span><strong>Review</strong> every recipient, token, change output and the fee.</span>
+            <span>{{ $t('home.guide.step_review') }}</span>
           </li>
           <li>
             <span class="how-step">3</span>
-            <span><strong>Sign</strong> and show the signed PSBT QR back to Paytaca to verify and broadcast.</span>
+            <span>{{ $t('home.guide.step_sign') }}</span>
           </li>
         </ol>
       </section>
 
       <div class="home-foot">
         <q-icon name="wifi_off" />
-        <span>Airgapped by design — no internet permission, no network requests</span>
+        <span>{{ $t('home.footer.note') }}</span>
       </div>
     </template>
   </div>
@@ -85,23 +115,36 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useWalletStore } from 'src/stores/wallet'
+import type { WalletSource } from 'src/core/wallet'
 
-const router = useRouter()
+type HomeSourceKey =
+  | 'home.wallet_card.source.mnemonic'
+  | 'home.wallet_card.source.wif'
+  | 'home.wallet_card.source.bip38'
+
 const store = useWalletStore()
+const { t } = useI18n()
 const wallet = computed(() => store.activeWallet)
+const canSwitchWallet = computed(() => store.wallets.length > 1)
 
-const sourceLabel = computed(() => {
-  switch (wallet.value?.source) {
-    case 'wif':
-      return 'WIF key · BIP32 seed'
-    case 'bip38':
-      return 'BIP38 key · BIP32 seed'
-    default:
-      return 'Recovery phrase'
-  }
-})
+async function switchWallet(step: -1 | 1): Promise<void> {
+  const wallets = store.wallets
+  if (wallets.length < 2) return
+  const currentIndex = wallets.findIndex((item) => item.id === store.activeWalletId)
+  if (currentIndex < 0) return
+  const nextIndex = (currentIndex + step + wallets.length) % wallets.length
+  await store.setActiveWallet(wallets[nextIndex]!.id)
+}
+
+const sourceKeys: Record<WalletSource, HomeSourceKey> = {
+  mnemonic: 'home.wallet_card.source.mnemonic',
+  wif: 'home.wallet_card.source.wif',
+  bip38: 'home.wallet_card.source.bip38'
+}
+
+const sourceLabel = computed(() => t(sourceKeys[wallet.value?.source ?? 'mnemonic']))
 
 onMounted(() => {
   store.clearSignedPsbt()
@@ -162,6 +205,53 @@ onMounted(() => {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: rgba(255, 255, 255, 0.72);
+}
+
+.wallet-card__switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(10, 37, 84, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex: none;
+}
+
+.wallet-card__switch {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.12s ease, opacity 0.16s ease;
+}
+
+.wallet-card__switch:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.wallet-card__switch:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.wallet-card__switch:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+  outline-offset: 1px;
+}
+
+.wallet-card__switch:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.wallet-card__switch .q-icon {
+  font-size: 21px;
 }
 
 .wallet-card__main {
@@ -259,61 +349,92 @@ onMounted(() => {
   margin-top: 16px;
 }
 
-.scan-btn {
-  display: flex;
+.home-banner {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px;
+  column-gap: 14px;
   width: 100%;
-  padding: 16px;
-  border: 0;
+  min-height: 80px;
+  padding: 15px 16px;
   border-radius: 20px;
-  color: #fff;
-  background: var(--pc-gradient);
-  box-shadow: 0 14px 30px rgba(59, 123, 246, 0.32);
-  font-family: inherit;
-  text-align: left;
+  color: var(--pc-text);
+  text-decoration: none;
+  background: var(--pc-card-bg);
+  border: 1px solid var(--pc-card-border);
+  box-shadow: var(--pc-card-shadow);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
   cursor: pointer;
-  transition: transform 0.14s ease, box-shadow 0.2s ease;
+  transition: transform 0.14s ease, border-color 0.18s ease, background-color 0.18s ease;
 }
 
-.scan-btn:active {
-  transform: scale(0.985);
+.home-banner:hover {
+  border-color: color-mix(in srgb, var(--pc-brand) 38%, transparent);
+  background: color-mix(in srgb, var(--pc-brand) 7%, var(--pc-card-bg));
 }
 
-.scan-btn__icon {
+.home-banner:active {
+  transform: scale(0.99);
+}
+
+.home-banner:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--pc-brand) 60%, transparent);
+  outline-offset: 2px;
+}
+
+.home-banner__icon {
   width: 48px;
   height: 48px;
   border-radius: 15px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.2);
-  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #fff;
+  background: var(--pc-gradient);
+  box-shadow: 0 6px 16px rgba(59, 123, 246, 0.28);
   flex: none;
 }
 
-.scan-btn__icon .q-icon {
-  font-size: 27px;
+.home-banner__icon .q-icon {
+  font-size: 26px;
 }
 
-.scan-btn__title {
+.home-banner__title {
   display: block;
   font-size: 17px;
   font-weight: 500;
   line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.scan-btn__hint {
+.home-banner__hint {
   display: block;
   margin-top: 2px;
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.78);
+  line-height: 1.35;
+  color: var(--pc-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-.scan-btn__arrow {
+.home-banner__arrow {
   font-size: 22px;
-  opacity: 0.9;
+  color: var(--pc-text-soft);
   flex: none;
+  transition: transform 0.18s ease, color 0.18s ease;
+}
+
+.home-banner:hover .home-banner__arrow {
+  color: var(--pc-brand-deep);
+  transform: translateX(2px);
+}
+
+.body--dark .home-banner:hover .home-banner__arrow {
+  color: #9dd4ff;
 }
 
 .how-card {
@@ -373,4 +494,5 @@ onMounted(() => {
 .home-foot .q-icon {
   font-size: 15px;
 }
+
 </style>

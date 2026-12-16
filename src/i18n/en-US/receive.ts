@@ -37,9 +37,13 @@ const receive = {
     description:
       'Share this address from your watch-only wallet. Only receive funds to addresses derived from this account.',
     qr_label: 'Receive address QR code',
+    format_group_aria: 'Address format',
+    format_bch: 'Bitcoin Cash',
+    format_token: 'Token Address',
     selected_label: 'Address · {path}',
     copy_button: 'Copy address',
-    copied: 'Address copied',
+    copied_bch: 'Bitcoin Cash address copied',
+    copied_token: 'Token address copied',
     list_title: 'Receive addresses',
     page_range: 'Addresses {start}–{end}'
   },

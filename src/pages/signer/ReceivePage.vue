@@ -82,18 +82,50 @@
           <div class="pc-title">{{ $t('receive.addresses.title') }}</div>
           <p class="pc-subtitle">{{ $t('receive.addresses.description') }}</p>
 
+          <div class="pc-segmented address-format-toggle" role="tablist" :aria-label="$t('receive.addresses.format_group_aria')">
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="addressFormat === 'bch'"
+              :class="{ 'is-active': addressFormat === 'bch' }"
+              @click="addressFormat = 'bch'"
+            >
+              <img src="/images/bch-logo.png" alt="" class="address-format-logo" />
+              {{ $t('receive.addresses.format_bch') }}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="addressFormat === 'token'"
+              :class="{ 'is-active': addressFormat === 'token' }"
+              @click="addressFormat = 'token'"
+            >
+              <img src="/images/ct-logo.png" alt="" class="address-format-logo" />
+              {{ $t('receive.addresses.format_token') }}
+            </button>
+          </div>
+
           <div class="pair-qr">
-            <div class="pc-qr-frame">
-              <QrCanvas :value="selectedAddress.address" :size="280" ecl="Q" :label="$t('receive.addresses.qr_label')" />
+            <div class="pc-qr-frame receive-qr-frame">
+              <BitjsonQrCode
+                :contents="selectedDisplayAddress"
+                :icon-src="selectedQrIcon"
+                :size="256"
+                :label="$t('receive.addresses.qr_label')"
+              />
             </div>
           </div>
 
           <div class="receive-address">
             <span class="pc-section-label">{{ $t('receive.addresses.selected_label', { path: selectedAddress.path }) }}</span>
-            <span class="mono break-all">{{ selectedAddress.address }}</span>
+            <span class="mono break-all">{{ selectedDisplayAddress }}</span>
           </div>
 
-          <button type="button" class="pc-btn pc-btn--brand pc-btn--block" @click="copy(selectedAddress.address, $t('receive.addresses.copied'))">
+          <button
+            type="button"
+            class="pc-btn pc-btn--brand pc-btn--block"
+            @click="copy(selectedDisplayAddress, addressFormat === 'bch' ? $t('receive.addresses.copied_bch') : $t('receive.addresses.copied_token'))"
+          >
             <q-icon name="content_copy" />
             {{ $t('receive.addresses.copy_button') }}
           </button>
@@ -137,7 +169,7 @@
               @click="selectedIndex = index"
             >
               <span class="receive-item__index">{{ pageStart + index }}</span>
-              <span class="receive-item__address mono">{{ item.address }}</span>
+              <span class="receive-item__address mono">{{ formatAddress(item.address) }}</span>
               <q-icon :name="selectedIndex === index ? 'qr_code_2' : 'chevron_right'" />
             </button>
           </div>
@@ -149,22 +181,44 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import BitjsonQrCode from 'src/components/BitjsonQrCode.vue'
 import QrCanvas from 'src/components/QrCanvas.vue'
 import { copyText } from 'src/core/clipboard'
-import { deriveReceiveAddresses } from 'src/core/wallet'
+import { deriveReceiveAddresses, toTokenAwareAddress } from 'src/core/wallet'
 import { useWalletStore } from 'src/stores/wallet'
+
+type ReceiveTab = 'pair' | 'xpub' | 'receive'
+type AddressFormat = 'bch' | 'token'
 
 const PAGE_SIZE = 10
 
+const BCH_LOGO = '/images/bch-logo.png'
+const TOKEN_LOGO = '/images/ct-logo.png'
+
+const route = useRoute()
 const $q = useQuasar()
 const store = useWalletStore()
 const { t } = useI18n()
 const wallet = computed(() => store.activeWallet)
-const tab = ref<'pair' | 'xpub' | 'receive'>('pair')
+
+function tabFromQuery(value: unknown): ReceiveTab {
+  return value === 'xpub' || value === 'receive' || value === 'pair' ? value : 'pair'
+}
+
+const tab = ref<ReceiveTab>(tabFromQuery(route.query.tab))
+const addressFormat = ref<AddressFormat>('bch')
 const page = ref(0)
 const selectedIndex = ref(0)
+
+watch(
+  () => route.query.tab,
+  (value) => {
+    tab.value = tabFromQuery(value)
+  }
+)
 
 const pageStart = computed(() => page.value * PAGE_SIZE)
 const receiveAddresses = computed(() =>
@@ -177,6 +231,13 @@ const selectedAddress = computed(
       address: wallet.value?.firstAddress ?? ''
     }
 )
+const selectedDisplayAddress = computed(() => formatAddress(selectedAddress.value.address))
+const selectedQrIcon = computed(() => (addressFormat.value === 'token' ? TOKEN_LOGO : BCH_LOGO))
+
+function formatAddress(address: string): string {
+  if (!address) return ''
+  return addressFormat.value === 'token' ? toTokenAwareAddress(address) : address
+}
 const pageRangeLabel = computed(() => {
   const start = pageStart.value
   const end = start + Math.max(receiveAddresses.value.length - 1, 0)
@@ -194,6 +255,7 @@ watch(
   () => {
     page.value = 0
     selectedIndex.value = 0
+    addressFormat.value = 'bch'
   }
 )
 
@@ -219,6 +281,28 @@ async function copy(text: string, successMessage: string): Promise<void> {
   min-height: 42px;
   font-size: 12.5px;
   padding: 6px 4px;
+}
+
+.address-format-toggle {
+  width: 100%;
+}
+
+.address-format-toggle button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+.address-format-logo {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  object-fit: contain;
+  flex: none;
 }
 
 .pair-card {

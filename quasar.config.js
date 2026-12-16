@@ -2,13 +2,14 @@ import { defineConfig } from '#q-app'
 import { fileURLToPath } from 'node:url'
 import { inertUrlLiterals } from './scripts/vite-plugin-inert-urls.mjs'
 import { devOnlyCsp } from './scripts/vite-plugin-dev-csp.mjs'
+import { bitjsonQrCodeCspPatch } from './scripts/vite-plugin-bitjson-csp.mjs'
 
 export default defineConfig((ctx) => ({
   boot: ['i18n'],
 
   css: ['fonts.css', 'app.scss'],
 
-  extras: ['material-icons'],
+  extras: ['material-icons', 'mdi-v7'],
 
   build: {
     target: {
@@ -20,10 +21,16 @@ export default defineConfig((ctx) => ({
     showProgress: false,
     sourceMap: false,
     extendViteConf(viteConf) {
-      viteConf.plugins = [...(viteConf.plugins || []), inertUrlLiterals(), devOnlyCsp()]
+      viteConf.plugins = [...(viteConf.plugins || []), inertUrlLiterals(), devOnlyCsp(), bitjsonQrCodeCspPatch()]
       viteConf.define = {
         ...(viteConf.define || {}),
         global: 'globalThis'
+      }
+      // Keep @bitjson/qr-code out of dependency pre-bundling so the CSP-safe
+      // Stencil runtime patch runs consistently in dev and production.
+      viteConf.optimizeDeps = {
+        ...(viteConf.optimizeDeps || {}),
+        exclude: [...(viteConf.optimizeDeps?.exclude || []), '@bitjson/qr-code']
       }
       viteConf.resolve = {
         ...(viteConf.resolve || {}),

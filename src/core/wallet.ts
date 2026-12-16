@@ -6,6 +6,7 @@
  */
 import {
   binToHex,
+  cashAddressToLockingBytecode,
   decodeBip39Mnemonic,
   decodeHdPublicKey,
   decodePrivateKeyWif,
@@ -177,6 +178,23 @@ export function deriveAddressFromXpub(xpub: string, relativePath: string): strin
   const child = deriveHdPathRelative(decoded.node, relativePath)
   if (isError(child)) throw new Error(child)
   return publicNodeToCashAddress(child)
+}
+
+/**
+ * Convert a CashAddress to its token-aware (CashTokens) form. Token-aware
+ * addresses use the P2PKHWithTokens CashAddr type (the `z…` payload) while
+ * committing to the exact same locking bytecode.
+ */
+export function toTokenAwareAddress(address: string): string {
+  const decoded = cashAddressToLockingBytecode(address.trim())
+  if (typeof decoded === 'string') throw new Error(decoded)
+  const converted = lockingBytecodeToCashAddress({
+    prefix: decoded.prefix,
+    bytecode: decoded.bytecode,
+    tokenSupport: true
+  })
+  if (typeof converted === 'string') throw new Error(converted)
+  return converted.address
 }
 
 export function deriveReceiveAddresses(

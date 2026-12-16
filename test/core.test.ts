@@ -19,6 +19,7 @@ import {
   importBip38Wallet,
   importMnemonicWallet,
   importWifWallet,
+  toTokenAwareAddress,
   validateMnemonic
 } from '../src/core/wallet'
 import {
@@ -123,6 +124,12 @@ describe('wallet engine', () => {
     expect(secondPage[9]!.path).toBe('0/19')
     expect(secondPage[0]!.address).toBe(deriveSigningKey(first.secret, "m/44'/145'/0'/0/10").address)
     expect(secondPage[0]!.address).not.toBe(receive[0]!.address)
+
+    // Token-aware CashAddress uses the z-prefixed payload for the same script.
+    const tokenAddress = toTokenAwareAddress(first.metadata.firstAddress)
+    expect(tokenAddress.startsWith('bitcoincash:z')).toBe(true)
+    expect(tokenAddress).not.toBe(first.metadata.firstAddress)
+    expect(toTokenAwareAddress(tokenAddress)).toBe(tokenAddress)
   })
 
   it('imports a known mainnet WIF deterministically', () => {
