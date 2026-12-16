@@ -15,16 +15,42 @@
           </div>
           <div class="pc-grow" />
         </template>
-        <button
-          v-if="route.meta.hideLock !== true"
-          type="button"
-          class="pc-icon-btn"
-          aria-label="Lock wallet"
-          title="Lock wallet"
-          @click="lockNow"
-        >
-          <q-icon name="lock_outline" />
-        </button>
+        <div class="pc-header__actions">
+          <q-btn
+            flat
+            round
+            unelevated
+            padding="0"
+            class="pc-header-btn"
+            :icon="themeToggleIcon"
+            :aria-label="themeToggleLabel"
+            :title="themeToggleLabel"
+            @click="toggleTheme"
+          />
+          <q-btn
+            flat
+            round
+            unelevated
+            padding="0"
+            class="pc-header-btn"
+            icon="help_outline"
+            :aria-label="$t('navigation.help_aria')"
+            :title="$t('navigation.help_aria')"
+            @click="helpOpen = true"
+          />
+          <q-btn
+            v-if="route.meta.hideLock !== true"
+            flat
+            round
+            unelevated
+            padding="0"
+            class="pc-header-btn"
+            icon="lock_outline"
+            aria-label="Lock wallet"
+            title="Lock wallet"
+            @click="lockNow"
+          />
+        </div>
       </div>
     </header>
 
@@ -50,19 +76,44 @@
         </router-link>
       </div>
     </nav>
+
+    <q-dialog v-model="helpOpen" transition-show="scale" transition-hide="scale">
+      <q-card class="pc-dialog help-dialog">
+        <q-card-section>
+          <SigningGuide />
+        </q-card-section>
+        <q-card-actions align="right" class="help-dialog__actions">
+          <button type="button" class="pc-btn pc-btn--brand pc-btn--sm" @click="helpOpen = false">
+            {{ $t('common.actions.close') }}
+          </button>
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import SigningGuide from 'src/components/SigningGuide.vue'
 import { useWalletStore } from 'src/stores/wallet'
 
 const route = useRoute()
 const router = useRouter()
 const store = useWalletStore()
+const { t } = useI18n()
 
 const showNav = computed(() => route.meta.nav === true)
+const helpOpen = ref(false)
+const themeToggleIcon = computed(() => (store.effectiveTheme === 'dark' ? 'light_mode' : 'dark_mode'))
+const themeToggleLabel = computed(() =>
+  store.effectiveTheme === 'dark' ? t('navigation.switch_to_light_aria') : t('navigation.switch_to_dark_aria')
+)
+
+function toggleTheme(): void {
+  void store.setTheme(store.effectiveTheme === 'dark' ? 'light' : 'dark')
+}
 
 function goBack(): void {
   const back = route.meta.back
@@ -75,3 +126,39 @@ function lockNow(): void {
   router.replace('/lock')
 }
 </script>
+
+<style scoped>
+.pc-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.pc-header-btn {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  padding: 0;
+  color: var(--pc-text);
+  font-size: 28px;
+  border-radius: 50%;
+}
+
+.pc-header-btn :deep(.q-icon) {
+  font-size: 28px;
+}
+
+.pc-header-btn:hover {
+  background: color-mix(in srgb, var(--pc-brand) 12%, transparent);
+}
+
+.help-dialog {
+  width: min(360px, 88vw);
+}
+
+.help-dialog__actions {
+  padding: 0 20px 18px;
+}
+</style>

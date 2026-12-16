@@ -7,6 +7,9 @@ const navigation = {
   signer: 'Signer',
   home: 'Home',
   scan_tx: 'Scan Tx',
+  switch_to_light_aria: 'Switch to light mode',
+  switch_to_dark_aria: 'Switch to dark mode',
+  help_aria: 'Show signing help',
   settings: 'Settings'
 } as const
 

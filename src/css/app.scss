@@ -281,8 +281,7 @@ body.body--dark {
   white-space: nowrap;
 }
 
-.pc-back-btn,
-.pc-icon-btn {
+.pc-back-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -297,13 +296,11 @@ body.body--dark {
   flex: none;
 }
 
-.pc-back-btn:hover,
-.pc-icon-btn:hover {
+.pc-back-btn:hover {
   background: rgba(66, 165, 245, 0.12);
 }
 
-.pc-back-btn:active,
-.pc-icon-btn:active {
+.pc-back-btn:active {
   transform: scale(0.94);
 }
 
