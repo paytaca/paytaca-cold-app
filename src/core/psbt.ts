@@ -62,6 +62,13 @@ export interface RawPsbt {
   global: PsbtMap;
   inputs: PsbtMap[];
   outputs: PsbtMap[];
+  /**
+   * paytaca-app's InputMap.serialize() appends one extra 0x00 byte after all
+   * input maps, and its InputMap.deserialize() skips that byte again. Preserve
+   * the quirk when a Paytaca PSBT is re-serialized (for example after signing)
+   * so Paytaca can read the result.
+   */
+  inputSectionPadding?: boolean;
 }
 
 export interface TokenSummary {
@@ -329,14 +336,61 @@ export function parsePsbt(psbtBytes: Uint8Array): RawPsbt {
     inputs.push(parsed.map)
     cursor = parsed.next
   }
-  const outputs: PsbtMap[] = []
-  for (let i = 0; i < outputCount; i++) {
-    const parsed = parseMap(psbtBytes, cursor)
-    outputs.push(parsed.map)
-    cursor = parsed.next
+
+  // Standard BIP174 PSBTs put the output maps immediately after the input maps.
+  const parseOutputMaps = (offset: number): { outputs: PsbtMap[]; next: number } => {
+    const outputs: PsbtMap[] = []
+    let position = offset
+    for (let i = 0; i < outputCount; i++) {
+      const parsed = parseMap(psbtBytes, position)
+      outputs.push(parsed.map)
+      position = parsed.next
+    }
+    return { outputs, next: position }
   }
-  if (cursor !== psbtBytes.length) throw new Error('Unexpected trailing data after PSBT maps')
-  return { global, inputs, outputs }
+
+  let standardOutputs: PsbtMap[] | null = null
+  let standardNext = -1
+  let standardError: unknown = null
+  try {
+    const standard = parseOutputMaps(cursor)
+    standardOutputs = standard.outputs
+    standardNext = standard.next
+  } catch (error) {
+    standardError = error
+  }
+
+  if (standardOutputs && standardNext === psbtBytes.length) {
+    return { global, inputs, outputs: standardOutputs }
+  }
+
+  // paytaca-app's own Psbt serializer emits a non-standard extra 0x00 byte
+  // between the input maps and the output maps (InputMap.serialize appends it;
+  // InputMap.deserialize skips it). Its single-sig PSBTs always declare global
+  // PSBT version 145. Accept that exact layout and remember it for re-encoding.
+  const versionEntry = mapFind(global, GLOBAL_VERSION)
+  let declaredVersion: number | null = null
+  if (versionEntry && versionEntry.value.length === 4) {
+    declaredVersion = new DataView(
+      versionEntry.value.buffer,
+      versionEntry.value.byteOffset,
+      versionEntry.value.byteLength
+    ).getUint32(0, true)
+  }
+  if (declaredVersion === 145 && cursor < psbtBytes.length && psbtBytes[cursor] === 0x00) {
+    try {
+      const paytacaPadded = parseOutputMaps(cursor + 1)
+      if (paytacaPadded.next === psbtBytes.length) {
+        return { global, inputs, outputs: paytacaPadded.outputs, inputSectionPadding: true }
+      }
+    } catch {
+      // Fall through and report the standard parse failure below.
+    }
+  }
+
+  if (standardOutputs) throw new Error('Unexpected trailing data after PSBT maps')
+  if (standardError instanceof Error) throw standardError
+  throw new Error('Malformed PSBT output maps')
 }
 
 export function parsePsbtBase64(psbtBase64: string): RawPsbt {
@@ -350,6 +404,8 @@ export function serialisePsbt(psbt: RawPsbt): Uint8Array {
     PSBT_MAGIC,
     serialiseMap(psbt.global),
     ...psbt.inputs.map(serialiseMap),
+    // Preserve paytaca-app's extra byte between the input and output sections.
+    ...(psbt.inputSectionPadding === true ? [Uint8Array.from([0x00])] : []),
     ...psbt.outputs.map(serialiseMap)
   )
 }
@@ -621,6 +677,7 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
     const info = scriptInfo(output.lockingBytecode)
     const derivations = map ? mapFindAll(map, OUT_BIP32_DERIVATION).map(parseDerivationEntry) : []
     let isChange = false
+    let hasMismatchedDerivation = false
     for (const derivation of derivations) {
       if (!isUnderAccount(derivation.path)) continue
       const child = deriveChild(root, derivation.path)
@@ -629,8 +686,15 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
       const expectedScript = encodeLockingBytecodeP2pkh(hash160(child.publicKey))
       if (bytesEqual(expectedScript, output.lockingBytecode)) {
         isChange = true
-        break
+      } else {
+        // This catches corrupted/tampered output maps (including a misaligned
+        // Paytaca padding byte) before they can be mistaken for change.
+        hasMismatchedDerivation = true
       }
+    }
+    if (hasMismatchedDerivation) {
+      const reason = `Output #${index + 1} has a BIP32 derivation that does not match its locking script`
+      if (!blockers.includes(reason)) blockers.push(reason)
     }
     // paytaca-app also stores the CashToken prefix separately in output key 0x36.
     // The unsigned transaction is authoritative; the extra field is preserved.

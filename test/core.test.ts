@@ -213,6 +213,39 @@ function makePsbtFixture() {
   return { wallet, psbt, unsignedRaw, prevRaw, receiveKey, changeKey, fingerprintBytes }
 }
 
+/** Independently splice paytaca-app's extra 0x00 after the input maps. */
+function insertPaytacaInputPadding(base64: string, inputCount = 1): string {
+  const bytes = base64ToBin(base64)
+  const readCompact = (position: number): { value: number; size: number } => {
+    const first = bytes[position]!
+    if (first < 0xfd) return { value: first, size: 1 }
+    if (first === 0xfd) return { value: bytes[position + 1]! | (bytes[position + 2]! << 8), size: 3 }
+    if (first === 0xfe) {
+      const value = new DataView(bytes.buffer, bytes.byteOffset + position + 1, 4).getUint32(0, true)
+      return { value, size: 5 }
+    }
+    throw new Error('Unsupported test compact size')
+  }
+  const skipMap = (start: number): number => {
+    let position = start
+    while (true) {
+      const keyLength = readCompact(position)
+      position += keyLength.size
+      if (keyLength.value === 0) return position
+      position += keyLength.value
+      const valueLength = readCompact(position)
+      position += valueLength.size + valueLength.value
+    }
+  }
+  let cursor = skipMap(5) // magic + global map
+  for (let i = 0; i < inputCount; i++) cursor = skipMap(cursor)
+  const padded = new Uint8Array(bytes.length + 1)
+  padded.set(bytes.slice(0, cursor), 0)
+  padded[cursor] = 0x00
+  padded.set(bytes.slice(cursor), cursor + 1)
+  return binToBase64(padded)
+}
+
 describe('PSBT analysis and signing', () => {
   it('summarises recipients, change, fee and Paytaca metadata', () => {
     const { wallet, psbt } = makePsbtFixture()
@@ -231,6 +264,44 @@ describe('PSBT analysis and signing', () => {
     expect(summary.changeOutputs).toHaveLength(1)
     expect(summary.changeOutputs[0]!.valueSatoshis).toBe(39_000n)
     expect(summary.inputs[0]!.signingPath).toBe("m/44'/145'/0'/0/0")
+  })
+
+  it('accepts paytaca-app output maps after the extra input-section padding byte', () => {
+    const { wallet, psbt } = makePsbtFixture()
+    const standard = serializePsbtBase64(psbt)
+    const paytaca = insertPaytacaInputPadding(standard, 1)
+
+    expect(parsePsbtBase64(paytaca).inputSectionPadding).toBe(true)
+    expect(parsePsbtBase64(standard).inputSectionPadding).toBeUndefined()
+
+    const summary = analyzePsbt(paytaca, wallet.metadata, wallet.secret)
+    expect(summary.canSign).toBe(true)
+    expect(summary.blockers).toEqual([])
+    expect(summary.feeSatoshis).toBe(1_000n)
+    expect(summary.recipients).toHaveLength(1)
+    expect(summary.recipients[0]!.address).toBe(RECIPIENT)
+    expect(summary.changeOutputs).toHaveLength(1)
+    expect(summary.changeOutputs[0]!.valueSatoshis).toBe(39_000n)
+
+    const { signedPsbtBase64 } = signPsbt(paytaca, wallet.metadata, wallet.secret)
+    const signed = parsePsbtBase64(signedPsbtBase64)
+    expect(signed.inputSectionPadding).toBe(true)
+    expect(signed.inputs[0]!.entries.some((e) => e.key[0] === 0x02)).toBe(true)
+    expect(signed.outputs[1]!.entries.some((e) => e.key[0] === 0x02)).toBe(true)
+
+    // The Paytaca-layout signed PSBT keeps exactly one extra byte versus the
+    // standard signed payload produced from the same fixture.
+    const standardSigned = signPsbt(standard, wallet.metadata, wallet.secret).signedPsbtBase64
+    expect(base64ToBin(signedPsbtBase64).length).toBe(base64ToBin(standardSigned).length + 1)
+  })
+
+  it('blocks output maps whose derivation does not match the output script', () => {
+    const { wallet, psbt } = makePsbtFixture()
+    const mismatched: RawPsbt = { ...psbt, outputs: [psbt.outputs[1]!, psbt.outputs[0]!] }
+    const summary = analyzePsbt(serializePsbtBase64(mismatched), wallet.metadata, wallet.secret)
+    expect(summary.canSign).toBe(false)
+    expect(summary.blockers).toContain('Output #1 has a BIP32 derivation that does not match its locking script')
+    expect(summary.changeOutputs).toHaveLength(0)
   })
 
   it('adds verifiable partial signatures and preserves all other fields', () => {
