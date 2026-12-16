@@ -1,16 +1,70 @@
 # Paytaca Cold
 
-A standalone, Bitcoin Cash signer for [Paytaca](../paytaca-app). It creates or imports keys on-device, pairs with Paytaca as a watch-only wallet by QR, signs unsigned PSBTs from an animated QR, and returns the signed PSBT as an animated QR. It has no network libraries, no analytics and no Android network permissions.
+A standalone, offline Bitcoin Cash (BCH) cold signer. Generate or import keys locally, pair watch-only wallets with [Paytaca](../paytaca-app) via QR code, inspect transaction and CashToken details, and sign PSBTs over animated QRs—with zero network libraries, zero telemetry, and no network permissions. It signs any PSBT delivered as an animated BC-UR QR code, so it is not limited to Paytaca; it is designed to complement Paytaca's Read-Only Wallet feature.
 
-For system design, security boundaries, Paytaca protocols, and build invariants, see [ARCHITECTURE.md](ARCHITECTURE.md).
+For system design, security boundaries, BSMS/PSBT protocols, and build invariants, see [`ARCHITECTURE.md`](ARCHITECTURE.md).
 
-## Stack
+## Features
 
-- **UI:** Quasar v2 (`@quasar/app-vite`), Vue 3 `<script setup>`, Pinia, TypeScript, Vite
-- **i18n:** `vue-i18n` v11 in Composition API mode (`legacy: false`), typed via `MessageSchema`, with en-US domain modules. Conventions and examples live in [`src/i18n/README.md`](src/i18n/README.md); `src/pages/SettingsPage.vue` is the reference migration.
-- **Crypto:** `@bitauth/libauth` 3.0.0 for BIP39, BIP32/BIP44, CashAddr, CashToken decoding and BCH signing serialization/signatures; `@noble/hashes` + `@noble/ciphers` for the encrypted vault; `@asoltys/bip38` for BIP38 decryption
-- **QR:** `@ngraveio/bc-ur` 1.1.13 (the version Paytaca uses) with a small in-repo CBOR byte-string codec; local canvas QR rendering for pairing/xpub, `@bitjson/qr-code` web component with centered BCH / CashToken logos for receive-address QRs; `@zxing/browser` + `@zxing/library` for fully bundled camera scanning
-- **Mobile:** Capacitor 9 (`com.paytaca.cold`), Preferences, Haptics, biometric auth, secure storage
+- 🔐 **Offline cold signing** — keys never leave the device and the app makes no network requests.
+- 🔑 **Local key generation and import** — create a BIP39 recovery phrase, or import a mnemonic, WIF, or BIP38 key.
+- 🔗 **Wallet-agnostic PSBT signing** — sign any PSBT delivered as an animated BC-UR QR code, not just Paytaca's; it pairs naturally with Paytaca's Read-Only Wallet.
+- 👁️ **Watch-only pairing** — export a BSMS 1.0 record, xpub, and receive-address QRs for Paytaca's Read-Only Wallet.
+- 🧾 **Transaction and CashToken review** — inspect recipients, change, fee, and CashToken details before signing.
+- 📷 **Animated QR signing** — ingest unsigned PSBTs and return partially signed PSBTs over BC-UR QRs, interoperable with any BC-UR compatible wallet.
+- 🛡️ **Encrypted vault** — PIN- and biometric-protected storage with secrets decrypted only on demand.
+
+## Building and installing on an offline device
+
+You have two options: build the APK yourself from source, or download a prebuilt APK from GitHub. Either way, prepare the APK on a network-connected computer and transfer it to the offline device locally (for example over Bluetooth), then install it there.
+
+### Option A — Build the APK from source
+
+On a network-connected computer:
+
+1. Install the prerequisites: **Node 22+** (Node 22.18+ or 24.11+ avoids engine warnings from some dev tooling), the **Android SDK**, and **JDK 21+**. `npm run build:android` automatically uses Android Studio's bundled JDK 21 if the shell's default Java is older.
+2. Clone the repository and enter it:
+   ```bash
+   git clone <repository-url> paytaca-cold
+   cd paytaca-cold
+   ```
+3. Install dependencies:
+   ```bash
+   npm install
+   ```
+4. Build the Android APK:
+   ```bash
+   npm run build:android
+   ```
+   The unsigned APK is written under `src-capacitor/android/app/build/outputs/apk/`.
+5. Sign the unsigned APK with your own keystore (Android). For example, using `apksigner` from the Android SDK build-tools:
+   ```bash
+   ~/Library/Android/sdk/build-tools/35.0.0/apksigner sign \
+     --ks ~/.android/testing-key-only.jks \
+     --ks-pass pass:12345678 \
+     --out app-signed.apk \
+     src-capacitor/android/app/build/outputs/apk/release/app-release-unsigned.apk
+   ```
+   Replace the build-tools version, keystore path, and `--ks-pass` with your own values.
+6. Continue with **Transfer and install** below.
+
+### Option B — Download the APK from GitHub
+
+On a network-connected computer:
+
+1. Open the project's GitHub Releases page in a browser.
+2. Download the latest `paytaca-cold-*.apk` release asset.
+3. Optionally verify its checksum or signature against the release notes.
+4. Continue with **Transfer and install** below.
+
+### Transfer and install
+
+1. Keep the APK on the network-connected computer and make sure its Wi-Fi and mobile data stay on only during this transfer step.
+2. Turn off Wi-Fi, mobile data, and any other network connectivity on the target mobile device so it stays offline.
+3. Transfer the APK to the offline device over a local, non-network channel — for example **Bluetooth**, or a USB cable or SD card.
+4. On the offline device, open the APK from its storage location (for example the Bluetooth received-files folder) and confirm installation.
+5. If prompted, allow installation from this source for the file manager or Bluetooth app you are using.
+6. Launch **Paytaca Cold** and confirm it runs with no network access.
 
 ## Development
 

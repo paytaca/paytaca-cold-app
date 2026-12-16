@@ -89,6 +89,14 @@ Design tokens follow Paytaca's `glassmorphic-blue` theme: runtime primary `#42A5
 
 The Capacitor projects live in `src-capacitor/` and have their own `package.json` with the native plugin set. `quasar build -m capacitor` writes the web bundle to `src-capacitor/www` and syncs native plugins. A web bundle built for Capacitor is also accepted by `audit:offline` when `dist/` is absent.
 
+### Stack
+
+- **UI:** Quasar v2 (`@quasar/app-vite`), Vue 3 `<script setup>`, Pinia, TypeScript, Vite
+- **i18n:** `vue-i18n` v11 in Composition API mode (`legacy: false`), typed via `MessageSchema`, with en-US domain modules. Conventions and examples live in [`src/i18n/README.md`](src/i18n/README.md); `src/pages/SettingsPage.vue` is the reference migration.
+- **Crypto:** `@bitauth/libauth` 3.0.0 for BIP39, BIP32/BIP44, CashAddr, CashToken decoding and BCH signing serialization/signatures; `@noble/hashes` + `@noble/ciphers` for the encrypted vault; `@asoltys/bip38` for BIP38 decryption
+- **QR:** `@ngraveio/bc-ur` 1.1.13 (the version Paytaca uses) with a small in-repo CBOR byte-string codec; local canvas QR rendering for pairing/xpub, `@bitjson/qr-code` web component with centered BCH / CashToken logos for receive-address QRs; `@zxing/browser` + `@zxing/library` for fully bundled camera scanning
+- **Mobile:** Capacitor 9 (`com.paytaca.cold`), Preferences, Haptics, biometric auth, secure storage
+
 ## Security Model & Invariants
 
 ### Zero-network architecture
