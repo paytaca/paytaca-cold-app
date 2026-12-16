@@ -1,0 +1,23 @@
+{
+  "extends": "./.quasar/tsconfig.json",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "useDefineForClassFields": true,
+    "baseUrl": ".",
+    "paths": {
+      "src/*": ["src/*"],
+      "app/*": ["*"],
+      "components/*": ["src/components/*"],
+      "layouts/*": ["src/layouts/*"],
+      "pages/*": ["src/pages/*"],
+      "stores/*": ["src/stores/*"],
+      "boot/*": ["src/boot/*"],
+      "#q-app": ["./node_modules/@quasar/app-vite/types/index.d.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": [".quasar/*.d.ts", "src/**/*.ts", "src/**/*.d.ts", "src/**/*.vue", "test/**/*.ts"],
+  "exclude": ["dist", "node_modules", "src-capacitor"]
+}

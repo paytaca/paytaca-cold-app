@@ -1,0 +1,13 @@
+node_modules/
+.quasar/
+dist/
+.DS_Store
+*.log
+src-capacitor/www/
+src-capacitor/android/.gradle/
+src-capacitor/android/local.properties
+src-capacitor/android/app/build/
+src-capacitor/android/build/
+src-capacitor/ios/App/Pods/
+src-capacitor/ios/App/App/public/
+src-capacitor/ios/App/CapApp-SPM/symlinks/

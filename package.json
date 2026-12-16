@@ -1,0 +1,56 @@
+{
+  "name": "paytaca-cold",
+  "version": "0.1.0",
+  "description": "Standalone airgapped Bitcoin Cash cold signer for Paytaca",
+  "productName": "Paytaca Cold",
+  "author": "Paytaca",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "quasar dev -m spa",
+    "build": "quasar build -m spa",
+    "build:android": "quasar build -m capacitor -T android",
+    "build:ios": "quasar build -m capacitor -T ios",
+    "start": "node scripts/serve-spa.mjs",
+    "preview": "npm run build && node scripts/serve-spa.mjs",
+    "audit:offline": "node scripts/audit-offline.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "test": "vitest run",
+    "postinstall": "quasar prepare"
+  },
+  "dependencies": {
+    "@aparajita/capacitor-biometric-auth": "^10.0.0",
+    "@asoltys/bip38": "^4.0.3",
+    "@bitauth/libauth": "3.0.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/haptics": "^9.0.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/preferences": "^9.0.2",
+    "@ngraveio/bc-ur": "1.1.13",
+    "@noble/ciphers": "^2.5.0",
+    "@noble/hashes": "^2.5.0",
+    "@quasar/extras": "^2.1.0",
+    "@zxing/browser": "^0.2.1",
+    "@zxing/library": "^0.23.0",
+    "buffer": "^6.0.3",
+    "capacitor-secure-storage-plugin": "^0.15.0",
+    "pinia": "^4.1.0",
+    "qrcode-generator": "^2.0.4",
+    "quasar": "^2.36.0",
+    "vue": "^3.5.47",
+    "vue-i18n": "^11.5.1",
+    "vue-router": "^5.7.1"
+  },
+  "devDependencies": {
+    "@quasar/app-vite": "^3.10.4",
+    "@types/node": "^24.0.0",
+    "sass": "^1.109.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
