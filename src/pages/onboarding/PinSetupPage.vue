@@ -9,7 +9,7 @@
 
       <div class="pin-hero">
         <div class="onb-logo pin-logo">
-          <img src="/images/paytaca-cold-logo.png" alt="" />
+          <img src="/images/paytaca_cold_logo.png" alt="" />
         </div>
         <h1 class="onb-title">{{ stage === 'new' ? 'Set your PIN' : 'Confirm your PIN' }}</h1>
         <p class="onb-copy">

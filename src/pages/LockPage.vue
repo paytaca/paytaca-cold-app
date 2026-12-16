@@ -3,7 +3,7 @@
     <div class="onb-wrap lock-wrap">
       <div class="lock-hero">
         <div class="onb-logo lock-logo">
-          <img src="/images/paytaca-cold-logo.png" alt="" />
+          <img src="/images/paytaca_cold_logo.png" alt="" />
         </div>
         <h1 class="onb-title">Welcome back</h1>
         <p class="onb-copy">Enter your PIN to unlock.</p>

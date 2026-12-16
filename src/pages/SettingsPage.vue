@@ -149,7 +149,7 @@
       <section class="pc-section-card settings-card about-card">
         <div class="pc-row pc-row--between">
           <div class="about-brand">
-            <img src="/images/paytaca-cold-logo.png" alt="" class="about-logo" />
+            <img src="/images/paytaca_cold_logo.png" alt="" class="about-logo" />
             <div>
               <div class="settings-item__title">{{ $t('settings.about.app_name') }}</div>
               <div class="settings-item__desc">{{ $t('settings.about.version', { version: appVersion }) }}</div>

@@ -2,7 +2,7 @@
   <router-view />
   <div v-if="privacyShield" class="privacy-shield" aria-hidden="true">
     <div class="pc-wordmark privacy-shield__mark">
-      <span class="pc-wordmark__mark"><img src="/images/paytaca-cold-logo.png" alt="" /></span>
+      <span class="pc-wordmark__mark"><img src="/images/paytaca_cold_logo.png" alt="" /></span>
       <span>Paytaca Cold</span>
     </div>
   </div>

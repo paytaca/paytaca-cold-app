@@ -9,7 +9,7 @@
 
       <div class="welcome-hero">
         <div class="onb-logo welcome-logo">
-          <img src="/images/paytaca-cold-logo.png" alt="Paytaca Cold logo" />
+          <img src="/images/paytaca_cold_logo.png" alt="Paytaca Cold logo" />
         </div>
         <h1 class="onb-title">{{ isAdd ? 'Add a cold wallet' : 'Paytaca Cold' }}</h1>
         <p class="onb-copy">

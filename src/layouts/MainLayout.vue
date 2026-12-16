@@ -10,7 +10,7 @@
         </template>
         <template v-else>
           <div class="pc-wordmark">
-            <span class="pc-wordmark__mark"><img src="/images/paytaca-cold-logo.png" alt="" /></span>
+            <span class="pc-wordmark__mark"><img src="/images/paytaca_cold_logo.png" alt="" /></span>
             <span>Paytaca <span class="text-gradient">Cold</span></span>
           </div>
           <div class="pc-grow" />
