@@ -179,8 +179,15 @@ export function deriveAddressFromXpub(xpub: string, relativePath: string): strin
   return publicNodeToCashAddress(child)
 }
 
-export function deriveReceiveAddresses(xpub: string, branch: 0 | 1, count = 10): Array<{ path: string; address: string }> {
-  return Array.from({ length: count }, (_, index) => {
+export function deriveReceiveAddresses(
+  xpub: string,
+  branch: 0 | 1,
+  count = 10,
+  startIndex = 0
+): Array<{ path: string; address: string }> {
+  if (!Number.isInteger(startIndex) || startIndex < 0) throw new Error('Invalid address start index')
+  return Array.from({ length: count }, (_, offset) => {
+    const index = startIndex + offset
     const relativePath = `${branch}/${index}`
     return { path: relativePath, address: deriveAddressFromXpub(xpub, relativePath) }
   })

@@ -115,6 +115,14 @@ describe('wallet engine', () => {
     expect(receive).toHaveLength(3)
     expect(new Set([...receive, ...change].map((item) => item.address)).size).toBe(5)
     expect(deriveSigningKey(first.secret, "m/44'/145'/0'/0/0").address).toBe(first.metadata.firstAddress)
+
+    // Pagination: a second page starts at 0/10 and continues through 0/19.
+    const secondPage = deriveReceiveAddresses(first.metadata.xpub, 0, 10, 10)
+    expect(secondPage).toHaveLength(10)
+    expect(secondPage[0]!.path).toBe('0/10')
+    expect(secondPage[9]!.path).toBe('0/19')
+    expect(secondPage[0]!.address).toBe(deriveSigningKey(first.secret, "m/44'/145'/0'/0/10").address)
+    expect(secondPage[0]!.address).not.toBe(receive[0]!.address)
   })
 
   it('imports a known mainnet WIF deterministically', () => {
