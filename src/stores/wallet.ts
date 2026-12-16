@@ -1,0 +1,390 @@
+import { computed, ref, shallowRef } from 'vue'
+import { defineStore } from 'pinia'
+import { Dark } from 'quasar'
+import type { WalletMetadata, WalletSecret } from 'src/core/wallet'
+import {
+  authenticateBiometric,
+  checkBiometrics,
+  getSecureVaultKey,
+  getSetting,
+  isNativePlatform,
+  loadVaultFile,
+  removeSecureVaultKey,
+  removeVaultFile,
+  saveVaultFile,
+  setSecureVaultKey,
+  setSetting
+} from 'src/core/storage'
+import {
+  createVault,
+  decryptVaultWithKey,
+  encryptVaultPayload,
+  rewrapVaultPin,
+  unlockVaultWithPin,
+  type StoredVault,
+  type VaultPayload
+} from 'src/core/vault'
+import { signPsbt, type PsbtSummary } from 'src/core/psbt'
+
+export type ThemeMode = 'light' | 'dark' | 'system'
+
+export interface PendingSetup {
+  metadata: WalletMetadata;
+  secret: WalletSecret;
+}
+
+interface SessionState {
+  pendingSetup: PendingSetup | null;
+  pendingPsbtBase64: string;
+  pendingSummary: PsbtSummary | null;
+  signedPsbtBase64: string;
+  signedSummary: PsbtSummary | null;
+}
+
+const MAX_PIN_ATTEMPTS = 5
+const PIN_LOCK_MS = 30_000
+
+function systemPrefersDark(): boolean {
+  try {
+    return globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
+  } catch {
+    return false
+  }
+}
+
+export const useWalletStore = defineStore('wallet', () => {
+  const ready = ref(false)
+  const hasVault = ref(false)
+  const locked = ref(true)
+  const vaultFile = ref<StoredVault | null>(null)
+  /** The unlocked vault key lives in memory only. */
+  const vaultKey = ref<string | null>(null)
+  const wallets = ref<WalletMetadata[]>([])
+  const secrets = shallowRef<Record<string, WalletSecret>>({})
+  const activeWalletId = ref('')
+  const themeMode = ref<ThemeMode>('dark')
+  const biometricEnabled = ref(false)
+  const biometricAvailable = ref(false)
+  const biometricLabel = ref('Biometrics')
+  const failedPinAttempts = ref(0)
+  const pinLockUntil = ref(0)
+  const busy = ref(false)
+
+  const session = ref<SessionState>({
+    pendingSetup: null,
+    pendingPsbtBase64: '',
+    pendingSummary: null,
+    signedPsbtBase64: '',
+    signedSummary: null
+  })
+
+  const activeWallet = computed(() => wallets.value.find((wallet) => wallet.id === activeWalletId.value) ?? null)
+  const activeSecret = computed<WalletSecret | null>(() => (activeWalletId.value ? secrets.value[activeWalletId.value] ?? null : null))
+  const effectiveTheme = computed<'light' | 'dark'>(() => {
+    if (themeMode.value === 'system') return systemPrefersDark() ? 'dark' : 'light'
+    return themeMode.value
+  })
+  const pinLockedForMs = computed(() => Math.max(0, pinLockUntil.value - Date.now()))
+
+  function applyTheme(): void {
+    Dark.set(effectiveTheme.value === 'dark')
+  }
+
+  async function initialize(): Promise<void> {
+    if (ready.value) return
+    const [file, storedTheme, storedActive, storedBiometric, bio] = await Promise.all([
+      loadVaultFile(),
+      getSetting('theme'),
+      getSetting('active-wallet'),
+      getSetting('biometric-enabled'),
+      checkBiometrics()
+    ])
+    vaultFile.value = file
+    hasVault.value = Boolean(file)
+    locked.value = Boolean(file)
+    if (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system') themeMode.value = storedTheme
+    activeWalletId.value = storedActive ?? ''
+    biometricEnabled.value = storedBiometric === 'true'
+    biometricAvailable.value = bio.available
+    biometricLabel.value = bio.label
+    applyTheme()
+    ready.value = true
+  }
+
+  function requireUnlocked(): string {
+    if (locked.value || !vaultKey.value) throw new Error('Wallet is locked')
+    return vaultKey.value
+  }
+
+  function hydrate(payload: VaultPayload, key: string, storedActive?: string | null): void {
+    vaultKey.value = key
+    wallets.value = payload.wallets
+    secrets.value = payload.secrets
+    const wanted = storedActive ?? activeWalletId.value
+    activeWalletId.value = payload.wallets.some((wallet) => wallet.id === wanted) ? wanted : payload.wallets[0]?.id ?? ''
+    locked.value = false
+    failedPinAttempts.value = 0
+    pinLockUntil.value = 0
+  }
+
+  async function persistPayload(): Promise<void> {
+    const key = requireUnlocked()
+    if (!vaultFile.value) throw new Error('No vault exists')
+    const nextFile = encryptVaultPayload(vaultFile.value, key, {
+      wallets: wallets.value,
+      secrets: secrets.value
+    })
+    vaultFile.value = nextFile
+    await saveVaultFile(nextFile)
+  }
+
+  async function setupVault(pending: PendingSetup, pin: string, enableBiometrics: boolean): Promise<void> {
+    const payload: VaultPayload = {
+      wallets: [pending.metadata],
+      secrets: { [pending.metadata.id]: pending.secret }
+    }
+    const { file, vaultKey: key } = await createVault(payload, pin)
+    await saveVaultFile(file)
+    vaultFile.value = file
+    hasVault.value = true
+    hydrate(payload, key, pending.metadata.id)
+    session.value.pendingSetup = null
+    await setSetting('active-wallet', pending.metadata.id)
+    await setSetting('theme', themeMode.value)
+    biometricEnabled.value = enableBiometrics && biometricAvailable.value
+    await setSetting('biometric-enabled', String(biometricEnabled.value))
+    if (biometricEnabled.value) {
+      try {
+        await authenticateBiometric('Enable biometric unlock for Paytaca Cold')
+        await setSecureVaultKey(key)
+      } catch {
+        biometricEnabled.value = false
+        await setSetting('biometric-enabled', 'false')
+      }
+    } else {
+      await removeSecureVaultKey()
+    }
+  }
+
+  async function unlockWithPin(pin: string): Promise<void> {
+    if (!vaultFile.value) throw new Error('No vault exists on this device')
+    if (Date.now() < pinLockUntil.value) {
+      const seconds = Math.ceil((pinLockUntil.value - Date.now()) / 1000)
+      throw new Error(`Too many attempts. Try again in ${seconds}s.`)
+    }
+    try {
+      const { payload, vaultKey: key } = await unlockVaultWithPin(vaultFile.value, pin)
+      hydrate(payload, key)
+      const storedActive = await getSetting('active-wallet')
+      if (storedActive && payload.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
+      if (biometricEnabled.value) await setSecureVaultKey(key)
+    } catch (error) {
+      failedPinAttempts.value++
+      if (failedPinAttempts.value >= MAX_PIN_ATTEMPTS) {
+        pinLockUntil.value = Date.now() + PIN_LOCK_MS
+        failedPinAttempts.value = 0
+      }
+      throw error
+    }
+  }
+
+  async function verifyPin(pin: string): Promise<boolean> {
+    if (!vaultFile.value) return false
+    try {
+      await unlockVaultWithPin(vaultFile.value, pin)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function unlockWithBiometrics(): Promise<void> {
+    if (!biometricEnabled.value) throw new Error('Biometric unlock is not enabled')
+    if (!vaultFile.value) throw new Error('No vault exists on this device')
+    await authenticateBiometric('Unlock Paytaca Cold')
+    const key = await getSecureVaultKey()
+    if (!key) throw new Error('Biometric key is missing. Unlock with your PIN.')
+    const payload = decryptVaultWithKey(vaultFile.value, key)
+    hydrate(payload, key)
+    const storedActive = await getSetting('active-wallet')
+    if (storedActive && payload.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
+  }
+
+  function lock(): void {
+    locked.value = true
+    vaultKey.value = null
+    wallets.value = []
+    secrets.value = {}
+    session.value = {
+      pendingSetup: null,
+      pendingPsbtBase64: '',
+      pendingSummary: null,
+      signedPsbtBase64: '',
+      signedSummary: null
+    }
+  }
+
+  async function addWallet(metadata: WalletMetadata, secret: WalletSecret): Promise<void> {
+    requireUnlocked()
+    wallets.value = [...wallets.value, metadata]
+    secrets.value = { ...secrets.value, [metadata.id]: secret }
+    activeWalletId.value = metadata.id
+    await persistPayload()
+    await setSetting('active-wallet', metadata.id)
+  }
+
+  async function removeWallet(id: string): Promise<void> {
+    requireUnlocked()
+    if (wallets.value.length <= 1) throw new Error('Use “Erase all wallets” to remove the last wallet')
+    wallets.value = wallets.value.filter((wallet) => wallet.id !== id)
+    const { [id]: _removed, ...rest } = secrets.value
+    secrets.value = rest
+    if (activeWalletId.value === id) {
+      activeWalletId.value = wallets.value[0]?.id ?? ''
+      await setSetting('active-wallet', activeWalletId.value)
+    }
+    await persistPayload()
+  }
+
+  async function setActiveWallet(id: string): Promise<void> {
+    requireUnlocked()
+    if (!wallets.value.some((wallet) => wallet.id === id)) throw new Error('Wallet not found')
+    activeWalletId.value = id
+    session.value = {
+      pendingSetup: null,
+      pendingPsbtBase64: '',
+      pendingSummary: null,
+      signedPsbtBase64: '',
+      signedSummary: null
+    }
+    await setSetting('active-wallet', id)
+  }
+
+  async function changePin(currentPin: string, newPin: string): Promise<void> {
+    const key = requireUnlocked()
+    if (!vaultFile.value) throw new Error('No vault exists')
+    try {
+      await unlockVaultWithPin(vaultFile.value, currentPin)
+    } catch {
+      throw new Error('Current PIN is incorrect')
+    }
+    const nextFile = await rewrapVaultPin(vaultFile.value, key, newPin)
+    vaultFile.value = nextFile
+    await saveVaultFile(nextFile)
+    if (biometricEnabled.value) await setSecureVaultKey(key)
+  }
+
+  async function setBiometricEnabled(enabled: boolean): Promise<void> {
+    const key = requireUnlocked()
+    if (enabled) {
+      if (!biometricAvailable.value) throw new Error('Biometrics are not available on this device')
+      await authenticateBiometric('Enable biometric unlock for Paytaca Cold')
+      await setSecureVaultKey(key)
+    } else {
+      await removeSecureVaultKey()
+    }
+    biometricEnabled.value = enabled
+    await setSetting('biometric-enabled', String(enabled))
+  }
+
+  async function setTheme(mode: ThemeMode): Promise<void> {
+    themeMode.value = mode
+    applyTheme()
+    await setSetting('theme', mode)
+  }
+
+  async function wipeAll(): Promise<void> {
+    await removeVaultFile()
+    await setSetting('active-wallet', '')
+    await setSetting('biometric-enabled', 'false')
+    vaultFile.value = null
+    hasVault.value = false
+    vaultKey.value = null
+    wallets.value = []
+    secrets.value = {}
+    activeWalletId.value = ''
+    locked.value = true
+    biometricEnabled.value = false
+    session.value = {
+      pendingSetup: null,
+      pendingPsbtBase64: '',
+      pendingSummary: null,
+      signedPsbtBase64: '',
+      signedSummary: null
+    }
+  }
+
+  function setPendingSetup(setup: PendingSetup | null): void {
+    session.value.pendingSetup = setup
+  }
+
+  function setPendingPsbt(psbtBase64: string, summary: PsbtSummary): void {
+    session.value.pendingPsbtBase64 = psbtBase64
+    session.value.pendingSummary = summary
+    session.value.signedPsbtBase64 = ''
+    session.value.signedSummary = null
+  }
+
+  function clearPendingPsbt(): void {
+    session.value.pendingPsbtBase64 = ''
+    session.value.pendingSummary = null
+  }
+
+  function signPendingPsbt(): void {
+    const wallet = activeWallet.value
+    const secret = activeSecret.value
+    if (!wallet || !secret) throw new Error('No active wallet')
+    if (!session.value.pendingPsbtBase64) throw new Error('No transaction to sign')
+    const result = signPsbt(session.value.pendingPsbtBase64, wallet, secret)
+    session.value.signedPsbtBase64 = result.signedPsbtBase64
+    session.value.signedSummary = result.summary
+    session.value.pendingPsbtBase64 = ''
+    session.value.pendingSummary = null
+  }
+
+  function clearSignedPsbt(): void {
+    session.value.signedPsbtBase64 = ''
+    session.value.signedSummary = null
+  }
+
+  return {
+    ready,
+    hasVault,
+    locked,
+    vaultKey,
+    wallets,
+    activeWalletId,
+    activeWallet,
+    activeSecret,
+    themeMode,
+    effectiveTheme,
+    biometricEnabled,
+    biometricAvailable,
+    biometricLabel,
+    failedPinAttempts,
+    pinLockUntil,
+    pinLockedForMs,
+    busy,
+    session,
+    isNativePlatform,
+    initialize,
+    setupVault,
+    unlockWithPin,
+    verifyPin,
+    unlockWithBiometrics,
+    lock,
+    addWallet,
+    removeWallet,
+    setActiveWallet,
+    changePin,
+    setBiometricEnabled,
+    setTheme,
+    wipeAll,
+    applyTheme,
+    setPendingSetup,
+    setPendingPsbt,
+    clearPendingPsbt,
+    signPendingPsbt,
+    clearSignedPsbt
+  }
+})

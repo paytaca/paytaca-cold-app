@@ -1,0 +1,13 @@
+import common from './common'
+import settings from './settings'
+
+/**
+ * Default locale bundle. Add a new domain module here and import it from
+ * `src/i18n/index.ts`; every locale must expose the same module shape.
+ */
+const enUS = {
+  common,
+  settings
+} as const
+
+export default enUS
