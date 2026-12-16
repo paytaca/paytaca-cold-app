@@ -63,7 +63,7 @@ declare module 'vue-i18n' {
 }
 ```
 
-This gives `useI18n().t`, `i18n.global.t`, and `$t` in templates autocomplete and compile-time checking for every nested key and its interpolation parameters. No component needs to import `MessageSchema` manually.
+This gives `useI18n().t` and `$t` in templates schema-aware autocomplete for every nested key and its interpolation parameters. No component needs to import `MessageSchema` manually. vue-i18n keeps a plain-string overload for genuinely dynamic use, so static key usage is still enforced by review and the rules above rather than by the compiler alone.
 
 ## Component usage (reference: `src/pages/SettingsPage.vue`)
 
@@ -89,5 +89,5 @@ This gives `useI18n().t`, `i18n.global.t`, and `$t` in templates autocomplete an
 - [ ] No dynamic key construction; use explicit key maps or interpolation.
 - [ ] Whole sentence in one key; plurals use `|` syntax.
 - [ ] Full sentence keys end with punctuation only if the UI displays punctuation.
-- [ ] `npm run typecheck` passes (invalid keys fail here).
+- [ ] `npm run typecheck` passes and the key appears in editor autocomplete.
 - [ ] `npm run build && npm run audit:offline` still passes.

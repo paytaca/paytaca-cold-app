@@ -11,6 +11,8 @@ export const messages = {
   [DEFAULT_LOCALE]: enUS
 } as const
 
+// The tuple generic is vue-i18n's Composition API schema form: it tells
+// `createI18n` that each locale maps to one `MessageSchema`.
 export const i18n = createI18n<[MessageSchema], AppLocale, false>({
   legacy: false,
   locale: DEFAULT_LOCALE,
@@ -18,8 +20,9 @@ export const i18n = createI18n<[MessageSchema], AppLocale, false>({
   messages: messages as unknown as Record<AppLocale, MessageSchema>
 })
 
-// Makes `useI18n().t`, `$t` and `i18n.global.t` aware of the schema so invalid
-// keys fail `vue-tsc` and editors can autocomplete keys and interpolation params.
+// Makes `useI18n().t` and `$t` schema-aware so editors autocomplete valid keys
+// and their interpolation params. (vue-i18n also keeps a plain-string overload
+// for genuinely dynamic use, so key typos are caught by review, not vue-tsc.)
 declare module 'vue-i18n' {
   export interface DefineLocaleMessage extends MessageSchema {}
 }

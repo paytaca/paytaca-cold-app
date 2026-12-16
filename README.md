@@ -5,6 +5,7 @@ A standalone, airgapped Bitcoin Cash cold signer for [Paytaca](../paytaca-app). 
 ## Stack
 
 - **UI:** Quasar v2 (`@quasar/app-vite`), Vue 3 `<script setup>`, Pinia, TypeScript, Vite
+- **i18n:** `vue-i18n` v11 in Composition API mode (`legacy: false`), typed via `MessageSchema`, with en-US domain modules. Conventions and examples live in [`src/i18n/README.md`](src/i18n/README.md); `src/pages/SettingsPage.vue` is the reference migration.
 - **Crypto:** `@bitauth/libauth` 3.0.0 for BIP39, BIP32/BIP44, CashAddr, CashToken decoding and BCH signing serialization/signatures; `@noble/hashes` + `@noble/ciphers` for the encrypted vault; `@asoltys/bip38` for BIP38 decryption
 - **QR:** `@ngraveio/bc-ur` 1.1.13 (the version Paytaca uses) with a small in-repo CBOR byte-string codec; local canvas QR rendering; `@zxing/browser` + `@zxing/library` for fully bundled camera scanning
 - **Mobile:** Capacitor 9 (`com.paytaca.cold`), Preferences, Haptics, biometric auth, secure storage
@@ -96,6 +97,9 @@ src/
   layouts/           MainLayout (header + bottom navigation)
   pages/             onboarding, lock, signer, settings, backup, PIN change
   css/               Paytaca glassmorphic-blue theme, local Rubik
+  boot/i18n.ts       registers vue-i18n on the app
+  i18n/              createI18n setup, MessageSchema, naming rules, en-US modules
+    en-US/           common.ts, settings.ts, merged in index.ts
 src-capacitor/       Capacitor 9 Android + iOS projects (com.paytaca.cold)
 src/vendor/          qrcode-generator, with URL literals removed
 scripts/             offline audit, local SPA server, build/dev Vite plugins
