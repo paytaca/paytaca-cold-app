@@ -37,7 +37,7 @@ const receive = {
     previous_address_aria: 'Show previous address',
     next_address_aria: 'Show next address',
     format_group_aria: 'Address format',
-    format_bch: 'Bitcoin Cash',
+    format_bch: 'Cash Address',
     format_token: 'Token Address',
     selected_label: 'Address · {path}',
     copy_button: 'Copy address',

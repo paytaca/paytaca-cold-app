@@ -7,11 +7,11 @@ const home = {
     aria_label: 'Active cold wallet',
     eyebrow: 'Active wallet',
     source: {
-      mnemonic: 'Recovery phrase',
+      mnemonic: 'Mnemonic',
       wif: 'WIF key · BIP32 seed',
       bip38: 'BIP38 key · BIP32 seed'
     },
-    source_line: '{source} · Mainnet',
+    source_line: '{source}',
     switcher_aria: 'Switch active wallet',
     previous_wallet_aria: 'Switch to previous wallet',
     next_wallet_aria: 'Switch to next wallet',
