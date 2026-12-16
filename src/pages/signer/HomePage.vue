@@ -52,57 +52,18 @@
           </div>
         </div>
 
-        <div class="wallet-card__address">
-          <span class="wallet-card__meta-label">{{ $t('home.wallet_card.first_receive_address') }}</span>
-          <span class="wallet-card__address-value mono">{{ wallet.firstAddress }}</span>
+        <div class="wallet-card__export-row">
+          <router-link :to="{ path: '/receive' }" class="wallet-card__export">
+            <q-icon name="qr_code_2" />
+            {{ $t('home.actions.export_wallet_button') }}
+          </router-link>
         </div>
       </section>
 
-      <div class="home-actions">
-        <router-link to="/scan" class="home-banner">
-          <span class="home-banner__icon"><q-icon name="qr_code_scanner" /></span>
-          <span class="pc-grow">
-            <span class="home-banner__title">{{ $t('home.actions.scan_button') }}</span>
-            <span class="home-banner__hint">{{ $t('home.actions.scan_hint') }}</span>
-          </span>
-          <q-icon name="chevron_right" class="home-banner__arrow" />
-        </router-link>
+      <ReceiveAddressPanel class="home-receive-panel" />
 
-        <router-link :to="{ path: '/receive' }" class="home-banner">
-          <span class="home-banner__icon"><q-icon name="qr_code_2" /></span>
-          <span class="pc-grow">
-            <span class="home-banner__title">{{ $t('home.actions.export_wallet_button') }}</span>
-            <span class="home-banner__hint">{{ $t('home.actions.export_wallet_hint') }}</span>
-          </span>
-          <q-icon name="chevron_right" class="home-banner__arrow" />
-        </router-link>
-
-        <router-link :to="{ path: '/receive', query: { tab: 'receive' } }" class="home-banner">
-          <span class="home-banner__icon"><q-icon name="call_received" /></span>
-          <span class="pc-grow">
-            <span class="home-banner__title">{{ $t('home.actions.receive_shortcut.title') }}</span>
-            <span class="home-banner__hint">{{ $t('home.actions.receive_shortcut.hint') }}</span>
-          </span>
-          <q-icon name="chevron_right" class="home-banner__arrow" />
-        </router-link>
-      </div>
-
-      <section class="pc-section-card how-card">
-        <div class="pc-section-label">{{ $t('home.guide.title') }}</div>
-        <ol class="how-list">
-          <li>
-            <span class="how-step">1</span>
-            <span>{{ $t('home.guide.step_scan') }}</span>
-          </li>
-          <li>
-            <span class="how-step">2</span>
-            <span>{{ $t('home.guide.step_review') }}</span>
-          </li>
-          <li>
-            <span class="how-step">3</span>
-            <span>{{ $t('home.guide.step_sign') }}</span>
-          </li>
-        </ol>
+      <section id="help-section" class="pc-section-card how-card">
+        <SigningGuide />
       </section>
 
       <div class="home-foot">
@@ -116,6 +77,8 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
+import ReceiveAddressPanel from 'src/components/ReceiveAddressPanel.vue'
+import SigningGuide from 'src/components/SigningGuide.vue'
 import { useWalletStore } from 'src/stores/wallet'
 import type { WalletSource } from 'src/core/wallet'
 
@@ -329,155 +292,55 @@ onMounted(() => {
   color: #fff;
 }
 
-.wallet-card__address {
-  margin-top: 13px;
-}
-
-.wallet-card__address-value {
-  display: block;
-  margin-top: 3px;
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: #fff;
-  word-break: break-all;
-}
-
-.home-actions {
+.wallet-card__export-row {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
+  justify-content: flex-end;
   margin-top: 16px;
 }
 
-.home-banner {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr) auto;
+.wallet-card__export {
+  display: inline-flex;
   align-items: center;
-  column-gap: 14px;
-  width: 100%;
-  min-height: 80px;
-  padding: 15px 16px;
-  border-radius: 20px;
-  color: var(--pc-text);
+  gap: 7px;
+  padding: 10px 15px;
+  border-radius: 12px;
+  color: #fff;
   text-decoration: none;
-  background: var(--pc-card-bg);
-  border: 1px solid var(--pc-card-border);
-  box-shadow: var(--pc-card-shadow);
-  backdrop-filter: blur(14px) saturate(150%);
-  -webkit-backdrop-filter: blur(14px) saturate(150%);
-  cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.18s ease, background-color 0.18s ease;
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  background: rgba(255, 255, 255, 0.17);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: 0 6px 16px rgba(10, 37, 84, 0.16);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  transition: background-color 0.16s ease, transform 0.12s ease;
 }
 
-.home-banner:hover {
-  border-color: color-mix(in srgb, var(--pc-brand) 38%, transparent);
-  background: color-mix(in srgb, var(--pc-brand) 7%, var(--pc-card-bg));
+.wallet-card__export:hover {
+  background: rgba(255, 255, 255, 0.25);
 }
 
-.home-banner:active {
-  transform: scale(0.99);
+.wallet-card__export:active {
+  transform: scale(0.97);
 }
 
-.home-banner:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--pc-brand) 60%, transparent);
+.wallet-card__export:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.9);
   outline-offset: 2px;
 }
 
-.home-banner__icon {
-  width: 48px;
-  height: 48px;
-  border-radius: 15px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  background: var(--pc-gradient);
-  box-shadow: 0 6px 16px rgba(59, 123, 246, 0.28);
-  flex: none;
+.wallet-card__export .q-icon {
+  font-size: 20px;
 }
 
-.home-banner__icon .q-icon {
-  font-size: 26px;
-}
-
-.home-banner__title {
-  display: block;
-  font-size: 17px;
-  font-weight: 500;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.home-banner__hint {
-  display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--pc-text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.home-banner__arrow {
-  font-size: 22px;
-  color: var(--pc-text-soft);
-  flex: none;
-  transition: transform 0.18s ease, color 0.18s ease;
-}
-
-.home-banner:hover .home-banner__arrow {
-  color: var(--pc-brand-deep);
-  transform: translateX(2px);
-}
-
-.body--dark .home-banner:hover .home-banner__arrow {
-  color: #9dd4ff;
+.home-receive-panel {
+  margin-top: 16px;
 }
 
 .how-card {
   margin-top: 16px;
   padding: 16px 18px;
-}
-
-.how-list {
-  list-style: none;
-  margin: 12px 0 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 11px;
-}
-
-.how-list li {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--pc-text-muted);
-}
-
-.how-list strong {
-  color: var(--pc-text);
-  font-weight: 500;
-}
-
-.how-step {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 11px;
-  font-weight: 500;
-  color: #fff;
-  background: var(--pc-gradient);
-  flex: none;
-  margin-top: 0;
 }
 
 .home-foot {
@@ -494,5 +357,4 @@ onMounted(() => {
 .home-foot .q-icon {
   font-size: 15px;
 }
-
 </style>

@@ -1,5 +1,5 @@
 /**
- * Signer Home screen copy. Keys are grouped by wallet card, shortcut actions,
+ * Signer Home screen copy. Keys are grouped by wallet card, export action,
  * signing guide and footer note.
  */
 const home = {
@@ -16,18 +16,10 @@ const home = {
     previous_wallet_aria: 'Switch to previous wallet',
     next_wallet_aria: 'Switch to next wallet',
     master_fingerprint: 'Master fingerprint',
-    derivation: 'Derivation',
-    first_receive_address: 'First receive address'
+    derivation: 'Derivation'
   },
   actions: {
-    scan_button: 'Scan Unsigned PSBT',
-    scan_hint: 'Scan the animated QR from Paytaca',
-    export_wallet_button: 'Export Wallet',
-    export_wallet_hint: 'Show xPub and pairing QR',
-    receive_shortcut: {
-      title: 'Receive',
-      hint: 'Show BCH or CashToken address QR'
-    }
+    export_wallet_button: 'Export Wallet'
   },
   guide: {
     title: 'How signing works',

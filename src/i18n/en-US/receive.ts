@@ -33,9 +33,6 @@ const receive = {
     copied: 'xPub copied'
   },
   addresses: {
-    title: 'Receive Bitcoin Cash',
-    description:
-      'Scan address to receive BCH',
     qr_label: 'Receive address QR code',
     previous_address_aria: 'Show previous address',
     next_address_aria: 'Show next address',
