@@ -18,3 +18,4 @@ Mobile web build captured at 390 × 844 (2× DPR) using demo wallet **Treasury C
 | `11-review-change-fee.png` | PSBT review — change output, fee, inputs |
 | `12-signed-psbt.png` | Animated signed PSBT QR export |
 | `13-lock-screen.png` | PIN lock screen |
+| `14-receive-token-address.png` | Token-aware receive address with CashToken QR logo |

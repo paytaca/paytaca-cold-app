@@ -7,7 +7,7 @@ A standalone, airgapped Bitcoin Cash cold signer for [Paytaca](../paytaca-app). 
 - **UI:** Quasar v2 (`@quasar/app-vite`), Vue 3 `<script setup>`, Pinia, TypeScript, Vite
 - **i18n:** `vue-i18n` v11 in Composition API mode (`legacy: false`), typed via `MessageSchema`, with en-US domain modules. Conventions and examples live in [`src/i18n/README.md`](src/i18n/README.md); `src/pages/SettingsPage.vue` is the reference migration.
 - **Crypto:** `@bitauth/libauth` 3.0.0 for BIP39, BIP32/BIP44, CashAddr, CashToken decoding and BCH signing serialization/signatures; `@noble/hashes` + `@noble/ciphers` for the encrypted vault; `@asoltys/bip38` for BIP38 decryption
-- **QR:** `@ngraveio/bc-ur` 1.1.13 (the version Paytaca uses) with a small in-repo CBOR byte-string codec; local canvas QR rendering; `@zxing/browser` + `@zxing/library` for fully bundled camera scanning
+- **QR:** `@ngraveio/bc-ur` 1.1.13 (the version Paytaca uses) with a small in-repo CBOR byte-string codec; local canvas QR rendering for pairing/xpub, `@bitjson/qr-code` web component with centered BCH / CashToken logos for receive-address QRs; `@zxing/browser` + `@zxing/library` for fully bundled camera scanning
 - **Mobile:** Capacitor 9 (`com.paytaca.cold`), Preferences, Haptics, biometric auth, secure storage
 
 ## Security model
@@ -28,7 +28,7 @@ npm run build
 npm run audit:offline
 ```
 
-`audit:offline` fails on **any** `http://`, `https://`, `ws://` or `wss://` string in emitted JS/CSS/HTML/JSON/SVG, checks the CSP directives, and checks both the source and (when present) merged Android manifests for network permissions. There is no host allowlist. A small build plugin (`scripts/vite-plugin-inert-urls.mjs`) rewrites Vue's inert XML namespace identifiers and warning-doc prefix so they are not contiguous URL literals while keeping their runtime values; it does not touch arbitrary endpoints.
+`audit:offline` fails on **any** `http://`, `https://`, `ws://` or `wss://` string in emitted JS/CSS/HTML/JSON/SVG, checks the CSP directives, and checks both the source and (when present) merged Android manifests for network permissions. There is no host allowlist. A small build plugin (`scripts/vite-plugin-inert-urls.mjs`) rewrites Vue's inert XML namespace identifiers and documentation prefixes so they are not contiguous URL literals while keeping their runtime values; it does not touch arbitrary endpoints. `scripts/vite-plugin-bitjson-csp.mjs` replaces `@bitjson/qr-code`'s `new Function()` HTMLElement subclass with a native class expression, so the QR component runs under the strict CSP without enabling `unsafe-eval`.
 
 ## Paytaca pairing protocol
 
@@ -93,13 +93,13 @@ src/
   stores/
     index.ts         Quasar/Pinia store factory
     wallet.ts        vault session, wallets, pending/signed PSBT, theme, auth
-  components/        QrCanvas, AnimatedQr, PinPad, SlideToSign
+  components/        BitjsonQrCode, QrCanvas, AnimatedQr, PinPad, SlideToSign
   layouts/           MainLayout (header + bottom navigation)
   pages/             onboarding, lock, signer, settings, backup, PIN change
   css/               Paytaca glassmorphic-blue theme, local Rubik
   boot/i18n.ts       registers vue-i18n on the app
   i18n/              createI18n setup, MessageSchema, naming rules, en-US modules
-    en-US/           common.ts, settings.ts, merged in index.ts
+    en-US/           common.ts, home.ts, navigation.ts, receive.ts, settings.ts, merged in index.ts
 src-capacitor/       Capacitor 9 Android + iOS projects (com.paytaca.cold)
 src/vendor/          qrcode-generator, with URL literals removed
 scripts/             offline audit, local SPA server, build/dev Vite plugins
