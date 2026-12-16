@@ -4,14 +4,6 @@
       <q-icon name="wallet"/>
       <span>{{ wallet?.name }}: {{ $t('receive.addresses.selected_label', { path: selectedAddress.path }) }}</span>
     </div>
-    <!-- <p class="pc-subtitle">
-      <div class="pc-subtitle receive-panel__title">
-        <q-icon name="wallet" color="grey-8"/>
-        <span>{{ wallet?.name }}</span>
-      </div>
-      {{ $t('receive.addresses.selected_label', { path: selectedAddress.path }) }}
-    </p> -->
-
     <div class="pc-segmented address-format-toggle" role="tablist" :aria-label="$t('receive.addresses.format_group_aria')">
       <button
         type="button"

@@ -72,15 +72,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import PinPad from 'src/components/PinPad.vue'
 import { authenticateBiometric } from 'src/core/storage'
+import type { WalletSecret } from 'src/core/wallet'
 import { useWalletStore } from 'src/stores/wallet'
 
 const store = useWalletStore()
 
 const wallet = computed(() => store.activeWallet)
-const secret = computed(() => store.activeSecret)
+const secret = ref<WalletSecret | null>(null)
 const mnemonicWords = computed(() => (secret.value?.kind === 'mnemonic' ? secret.value.value.split(' ') : []))
 
 const revealed = ref(false)
@@ -128,18 +129,26 @@ async function unlockBiometric(): Promise<void> {
 }
 
 function showBackup(): void {
-  if (!secret.value) {
-    error.value = 'No backup is available for this wallet'
+  let loaded: WalletSecret
+  try {
+    loaded = store.getActiveSecret()
+  } catch (e) {
+    secret.value = null
+    revealed.value = false
+    error.value = e instanceof Error ? e.message : 'No backup is available for this wallet'
     return
   }
+  secret.value = loaded
   revealed.value = true
   pin.value = ''
+  error.value = ''
   if (autoHideTimer) clearTimeout(autoHideTimer)
   autoHideTimer = setTimeout(() => hideBackup(), 60_000)
 }
 
 function hideBackup(): void {
   revealed.value = false
+  secret.value = null
   pin.value = ''
   error.value = ''
   if (autoHideTimer) {
@@ -148,9 +157,15 @@ function hideBackup(): void {
   }
 }
 
+watch(
+  () => store.activeWalletId,
+  () => hideBackup()
+)
+
 onBeforeUnmount(() => {
   if (autoHideTimer) clearTimeout(autoHideTimer)
   pin.value = ''
+  secret.value = null
 })
 </script>
 

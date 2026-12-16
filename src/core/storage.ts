@@ -58,7 +58,7 @@ export async function loadVaultFile(): Promise<StoredVault | null> {
   if (!raw) return null
   try {
     const parsed = JSON.parse(raw) as StoredVault
-    return parsed?.version === 1 ? parsed : null
+    return parsed?.version === 1 || parsed?.version === 2 ? parsed : null
   } catch {
     return null
   }

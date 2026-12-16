@@ -18,9 +18,13 @@ import {
 import {
   createVault,
   decryptVaultWithKey,
-  encryptVaultPayload,
   rewrapVaultPin,
+  sealVaultSecret,
+  unsealVaultSecret,
   unlockVaultWithPin,
+  updateVaultData,
+  type EncryptedBlob,
+  type OpenedVault,
   type StoredVault,
   type VaultPayload
 } from 'src/core/vault'
@@ -57,10 +61,11 @@ export const useWalletStore = defineStore('wallet', () => {
   const hasVault = ref(false)
   const locked = ref(true)
   const vaultFile = ref<StoredVault | null>(null)
-  /** The unlocked vault key lives in memory only. */
-  const vaultKey = ref<string | null>(null)
+  /** The unlocked vault key lives in memory only and is never part of store state. */
+  let vaultKey: string | null = null
   const wallets = ref<WalletMetadata[]>([])
-  const secrets = shallowRef<Record<string, WalletSecret>>({})
+  /** Per-wallet secret ciphertexts; plaintext secrets are decrypted only on demand. */
+  const sealedSecrets = shallowRef<Record<string, EncryptedBlob>>({})
   const activeWalletId = ref('')
   const themeMode = ref<ThemeMode>('dark')
   const biometricEnabled = ref(false)
@@ -79,7 +84,6 @@ export const useWalletStore = defineStore('wallet', () => {
   })
 
   const activeWallet = computed(() => wallets.value.find((wallet) => wallet.id === activeWalletId.value) ?? null)
-  const activeSecret = computed<WalletSecret | null>(() => (activeWalletId.value ? secrets.value[activeWalletId.value] ?? null : null))
   const effectiveTheme = computed<'light' | 'dark'>(() => {
     if (themeMode.value === 'system') return systemPrefersDark() ? 'dark' : 'light'
     return themeMode.value
@@ -112,30 +116,39 @@ export const useWalletStore = defineStore('wallet', () => {
   }
 
   function requireUnlocked(): string {
-    if (locked.value || !vaultKey.value) throw new Error('Wallet is locked')
-    return vaultKey.value
+    if (locked.value || !vaultKey) throw new Error('Wallet is locked')
+    return vaultKey
   }
 
-  function hydrate(payload: VaultPayload, key: string, storedActive?: string | null): void {
-    vaultKey.value = key
-    wallets.value = payload.wallets
-    secrets.value = payload.secrets
+  async function hydrate(opened: OpenedVault, storedActive?: string | null): Promise<void> {
+    vaultKey = opened.vaultKey
+    vaultFile.value = opened.file
+    wallets.value = opened.wallets
+    sealedSecrets.value = opened.sealedSecrets
     const wanted = storedActive ?? activeWalletId.value
-    activeWalletId.value = payload.wallets.some((wallet) => wallet.id === wanted) ? wanted : payload.wallets[0]?.id ?? ''
+    activeWalletId.value = opened.wallets.some((wallet) => wallet.id === wanted) ? wanted : opened.wallets[0]?.id ?? ''
     locked.value = false
     failedPinAttempts.value = 0
     pinLockUntil.value = 0
+    if (opened.migrated) await saveVaultFile(opened.file)
   }
 
-  async function persistPayload(): Promise<void> {
+  async function persistVault(): Promise<void> {
     const key = requireUnlocked()
     if (!vaultFile.value) throw new Error('No vault exists')
-    const nextFile = encryptVaultPayload(vaultFile.value, key, {
-      wallets: wallets.value,
-      secrets: secrets.value
-    })
+    const nextFile = updateVaultData(vaultFile.value, key, wallets.value, sealedSecrets.value)
     vaultFile.value = nextFile
     await saveVaultFile(nextFile)
+  }
+
+  /** Decrypt only the active wallet's secret for an immediate operation. */
+  function getActiveSecret(): WalletSecret {
+    const key = requireUnlocked()
+    const id = activeWalletId.value
+    if (!id || !wallets.value.some((wallet) => wallet.id === id)) throw new Error('No active wallet')
+    const sealed = sealedSecrets.value[id]
+    if (!sealed) throw new Error('Wallet secret is missing')
+    return unsealVaultSecret(key, sealed)
   }
 
   async function setupVault(pending: PendingSetup, pin: string, enableBiometrics: boolean): Promise<void> {
@@ -147,7 +160,7 @@ export const useWalletStore = defineStore('wallet', () => {
     await saveVaultFile(file)
     vaultFile.value = file
     hasVault.value = true
-    hydrate(payload, key, pending.metadata.id)
+    await hydrate(decryptVaultWithKey(file, key), pending.metadata.id)
     session.value.pendingSetup = null
     await setSetting('active-wallet', pending.metadata.id)
     await setSetting('theme', themeMode.value)
@@ -172,12 +185,9 @@ export const useWalletStore = defineStore('wallet', () => {
       const seconds = Math.ceil((pinLockUntil.value - Date.now()) / 1000)
       throw new Error(`Too many attempts. Try again in ${seconds}s.`)
     }
+    let opened: OpenedVault
     try {
-      const { payload, vaultKey: key } = await unlockVaultWithPin(vaultFile.value, pin)
-      hydrate(payload, key)
-      const storedActive = await getSetting('active-wallet')
-      if (storedActive && payload.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
-      if (biometricEnabled.value) await setSecureVaultKey(key)
+      opened = await unlockVaultWithPin(vaultFile.value, pin)
     } catch (error) {
       failedPinAttempts.value++
       if (failedPinAttempts.value >= MAX_PIN_ATTEMPTS) {
@@ -186,6 +196,10 @@ export const useWalletStore = defineStore('wallet', () => {
       }
       throw error
     }
+    await hydrate(opened)
+    const storedActive = await getSetting('active-wallet')
+    if (storedActive && opened.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
+    if (biometricEnabled.value) await setSecureVaultKey(opened.vaultKey)
   }
 
   async function verifyPin(pin: string): Promise<boolean> {
@@ -204,17 +218,17 @@ export const useWalletStore = defineStore('wallet', () => {
     await authenticateBiometric('Unlock Paytaca Cold')
     const key = await getSecureVaultKey()
     if (!key) throw new Error('Biometric key is missing. Unlock with your PIN.')
-    const payload = decryptVaultWithKey(vaultFile.value, key)
-    hydrate(payload, key)
+    const opened = decryptVaultWithKey(vaultFile.value, key)
+    await hydrate(opened)
     const storedActive = await getSetting('active-wallet')
-    if (storedActive && payload.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
+    if (storedActive && opened.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
   }
 
   function lock(): void {
     locked.value = true
-    vaultKey.value = null
+    vaultKey = null
     wallets.value = []
-    secrets.value = {}
+    sealedSecrets.value = {}
     session.value = {
       pendingSetup: null,
       pendingPsbtBase64: '',
@@ -225,11 +239,13 @@ export const useWalletStore = defineStore('wallet', () => {
   }
 
   async function addWallet(metadata: WalletMetadata, secret: WalletSecret): Promise<void> {
-    requireUnlocked()
+    const key = requireUnlocked()
+    if (wallets.value.some((wallet) => wallet.id === metadata.id)) throw new Error('Wallet already exists')
+    const sealed = sealVaultSecret(key, secret)
     wallets.value = [...wallets.value, metadata]
-    secrets.value = { ...secrets.value, [metadata.id]: secret }
+    sealedSecrets.value = { ...sealedSecrets.value, [metadata.id]: sealed }
     activeWalletId.value = metadata.id
-    await persistPayload()
+    await persistVault()
     await setSetting('active-wallet', metadata.id)
   }
 
@@ -237,13 +253,13 @@ export const useWalletStore = defineStore('wallet', () => {
     requireUnlocked()
     if (wallets.value.length <= 1) throw new Error('Use “Erase all wallets” to remove the last wallet')
     wallets.value = wallets.value.filter((wallet) => wallet.id !== id)
-    const { [id]: _removed, ...rest } = secrets.value
-    secrets.value = rest
+    const { [id]: _removed, ...rest } = sealedSecrets.value
+    sealedSecrets.value = rest
     if (activeWalletId.value === id) {
       activeWalletId.value = wallets.value[0]?.id ?? ''
       await setSetting('active-wallet', activeWalletId.value)
     }
-    await persistPayload()
+    await persistVault()
   }
 
   async function setActiveWallet(id: string): Promise<void> {
@@ -299,9 +315,9 @@ export const useWalletStore = defineStore('wallet', () => {
     await setSetting('biometric-enabled', 'false')
     vaultFile.value = null
     hasVault.value = false
-    vaultKey.value = null
+    vaultKey = null
     wallets.value = []
-    secrets.value = {}
+    sealedSecrets.value = {}
     activeWalletId.value = ''
     locked.value = true
     biometricEnabled.value = false
@@ -332,9 +348,9 @@ export const useWalletStore = defineStore('wallet', () => {
 
   function signPendingPsbt(): void {
     const wallet = activeWallet.value
-    const secret = activeSecret.value
-    if (!wallet || !secret) throw new Error('No active wallet')
+    if (!wallet) throw new Error('No active wallet')
     if (!session.value.pendingPsbtBase64) throw new Error('No transaction to sign')
+    const secret = getActiveSecret()
     const result = signPsbt(session.value.pendingPsbtBase64, wallet, secret)
     session.value.signedPsbtBase64 = result.signedPsbtBase64
     session.value.signedSummary = result.summary
@@ -351,11 +367,10 @@ export const useWalletStore = defineStore('wallet', () => {
     ready,
     hasVault,
     locked,
-    vaultKey,
     wallets,
     activeWalletId,
     activeWallet,
-    activeSecret,
+    getActiveSecret,
     themeMode,
     effectiveTheme,
     biometricEnabled,

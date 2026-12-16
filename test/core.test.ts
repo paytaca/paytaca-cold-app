@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { gcm } from '@noble/ciphers/aes.js'
+import { scryptAsync } from '@noble/hashes/scrypt.js'
+import { randomBytes } from '@noble/hashes/utils.js'
 import {
   base64ToBin,
   binToBase64,
@@ -33,8 +36,20 @@ import {
   type RawPsbt
 } from '../src/core/psbt'
 import { PsbtUrCollector, createPsbtUrEncoder } from '../src/core/ur'
+import {
+  createVault,
+  decryptVaultWithKey,
+  rewrapVaultPin,
+  sealVaultSecret,
+  unsealVaultSecret,
+  unlockVaultWithPin,
+  updateVaultData,
+  type StoredVaultV1
+} from '../src/core/vault'
+import type { WalletMetadata, WalletSecret } from '../src/core/wallet'
 
 const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+const TEST_WIF = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'
 const RECIPIENT = 'bitcoincash:qpm2qsznhks23z7629mms6s4cwef74vcwvy22gdx6a'
 
 function u32(value: number): Uint8Array {
@@ -133,9 +148,8 @@ describe('wallet engine', () => {
   })
 
   it('imports a known mainnet WIF deterministically', () => {
-    const wif = 'KwDiBf89QgGbjEhKnhXJuH7LrciVrZi3qYjgd9M7rFU73sVHnoWn'
-    const first = importWifWallet('Vanity', wif)
-    const second = importWifWallet('Vanity', wif)
+    const first = importWifWallet('Vanity', TEST_WIF)
+    const second = importWifWallet('Vanity', TEST_WIF)
     expect(first.metadata.xpub).toBe(second.metadata.xpub)
     expect(first.metadata.xpub.startsWith('xpub')).toBe(true)
     expect(parseBsmsRecord(first.metadata.bsms).checksumValid).toBe(true)
@@ -152,6 +166,117 @@ describe('wallet engine', () => {
     expect(imported.metadata.source).toBe('bip38')
     expect(imported.metadata.firstAddress.startsWith('bitcoincash:q')).toBe(true)
     await expect(importBip38Wallet('BIP38', encrypted, 'wrong')).rejects.toThrow()
+  })
+})
+
+const vaultEncoder = new TextEncoder()
+
+function encryptLegacyBlob(key: Uint8Array, plaintext: Uint8Array) {
+  const iv = randomBytes(12)
+  return {
+    iv: binToBase64(iv),
+    ciphertext: binToBase64(gcm(key, iv).encrypt(plaintext))
+  }
+}
+
+async function makeLegacyVaultV1(
+  wallets: WalletMetadata[],
+  secrets: Record<string, WalletSecret>,
+  pin = '123456'
+): Promise<{ file: StoredVaultV1; vaultKey: string }> {
+  const vaultKeyBytes = randomBytes(32)
+  const salt = randomBytes(16)
+  const pinKey = await scryptAsync(vaultEncoder.encode(pin), salt, {
+    N: 16384,
+    r: 8,
+    p: 1,
+    dkLen: 32,
+    maxmem: 128 * 1024 * 1024
+  })
+  return {
+    file: {
+      version: 1,
+      kdf: { algorithm: 'scrypt', salt: binToBase64(salt), N: 16384, r: 8, p: 1 },
+      wrappedKey: encryptLegacyBlob(pinKey, vaultKeyBytes),
+      vault: encryptLegacyBlob(vaultKeyBytes, vaultEncoder.encode(JSON.stringify({ wallets, secrets })))
+    },
+    vaultKey: binToBase64(vaultKeyBytes)
+  }
+}
+
+describe('encrypted vault', () => {
+  it('seals each wallet secret separately and decrypts only on demand', async () => {
+    const cold = importMnemonicWallet('Cold', MNEMONIC)
+    const vanity = importWifWallet('Vanity', TEST_WIF)
+    const { file } = await createVault(
+      {
+        wallets: [cold.metadata, vanity.metadata],
+        secrets: { [cold.metadata.id]: cold.secret, [vanity.metadata.id]: vanity.secret }
+      },
+      '123456'
+    )
+    expect(file.version).toBe(2)
+    expect(file.secrets[cold.metadata.id]).toBeTruthy()
+    expect(file.secrets[vanity.metadata.id]).toBeTruthy()
+    expect(JSON.stringify(file)).not.toContain(MNEMONIC)
+    expect(JSON.stringify(file)).not.toContain(TEST_WIF)
+
+    const opened = await unlockVaultWithPin(file, '123456')
+    expect(opened.migrated).toBe(false)
+    expect(opened.wallets.map((wallet) => wallet.id)).toEqual([cold.metadata.id, vanity.metadata.id])
+    expect(Object.keys(opened.sealedSecrets)).toEqual([cold.metadata.id, vanity.metadata.id])
+    expect(JSON.stringify(opened)).not.toContain(MNEMONIC)
+    expect(JSON.stringify(opened)).not.toContain(TEST_WIF)
+    expect(unsealVaultSecret(opened.vaultKey, opened.sealedSecrets[cold.metadata.id]!)).toEqual(cold.secret)
+    expect(unsealVaultSecret(opened.vaultKey, opened.sealedSecrets[vanity.metadata.id]!)).toEqual(vanity.secret)
+    await expect(unlockVaultWithPin(file, '000000')).rejects.toThrow('Incorrect PIN')
+  })
+
+  it('updates metadata without re-encrypting existing sealed secrets', async () => {
+    const cold = importMnemonicWallet('Cold', MNEMONIC)
+    const { file } = await createVault(
+      { wallets: [cold.metadata], secrets: { [cold.metadata.id]: cold.secret } },
+      '123456'
+    )
+    const opened = await unlockVaultWithPin(file, '123456')
+    const vanity = importWifWallet('Vanity', TEST_WIF)
+    const sealedVanity = sealVaultSecret(opened.vaultKey, vanity.secret)
+    const added = updateVaultData(opened.file, opened.vaultKey, [cold.metadata, vanity.metadata], {
+      ...opened.sealedSecrets,
+      [vanity.metadata.id]: sealedVanity
+    })
+    expect(added.secrets[cold.metadata.id]).toEqual(opened.sealedSecrets[cold.metadata.id])
+
+    const reopened = decryptVaultWithKey(added, opened.vaultKey)
+    expect(reopened.wallets.map((wallet) => wallet.id)).toEqual([cold.metadata.id, vanity.metadata.id])
+    expect(unsealVaultSecret(reopened.vaultKey, reopened.sealedSecrets[vanity.metadata.id]!)).toEqual(vanity.secret)
+
+    const removed = updateVaultData(reopened.file, reopened.vaultKey, [cold.metadata], reopened.sealedSecrets)
+    expect(Object.keys(removed.secrets)).toEqual([cold.metadata.id])
+    expect(removed.secrets[cold.metadata.id]).toEqual(opened.sealedSecrets[cold.metadata.id])
+
+    const rewrapped = await rewrapVaultPin(removed, reopened.vaultKey, '654321')
+    await expect(unlockVaultWithPin(rewrapped, '123456')).rejects.toThrow('Incorrect PIN')
+    const unlocked = await unlockVaultWithPin(rewrapped, '654321')
+    expect(unlocked.wallets.map((wallet) => wallet.id)).toEqual([cold.metadata.id])
+    expect(unsealVaultSecret(unlocked.vaultKey, unlocked.sealedSecrets[cold.metadata.id]!)).toEqual(cold.secret)
+  })
+
+  it('upgrades a legacy v1 vault to per-wallet sealed secrets on unlock', async () => {
+    const cold = importMnemonicWallet('Cold', MNEMONIC)
+    const legacy = await makeLegacyVaultV1([cold.metadata], { [cold.metadata.id]: cold.secret })
+    const opened = await unlockVaultWithPin(legacy.file, '123456')
+    expect(opened.migrated).toBe(true)
+    expect(opened.file.version).toBe(2)
+    expect(opened.vaultKey).toBe(legacy.vaultKey)
+    expect(Object.keys(opened.file.secrets)).toEqual([cold.metadata.id])
+    expect(JSON.stringify(opened.file)).not.toContain(MNEMONIC)
+    expect(unsealVaultSecret(opened.vaultKey, opened.sealedSecrets[cold.metadata.id]!)).toEqual(cold.secret)
+
+    const reopened = decryptVaultWithKey(opened.file, opened.vaultKey)
+    expect(reopened.migrated).toBe(false)
+    expect(reopened.wallets.map((wallet) => wallet.id)).toEqual([cold.metadata.id])
+    expect(unsealVaultSecret(reopened.vaultKey, reopened.sealedSecrets[cold.metadata.id]!)).toEqual(cold.secret)
   })
 })
 

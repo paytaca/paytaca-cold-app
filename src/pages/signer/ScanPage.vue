@@ -207,8 +207,8 @@ async function openPsbt(psbtBase64: string): Promise<void> {
   notice.value = ''
   try {
     const wallet = store.activeWallet
-    const secret = store.activeSecret
-    if (!wallet || !secret) throw new Error('No active wallet is available')
+    if (!wallet) throw new Error('No active wallet is available')
+    const secret = store.getActiveSecret()
     const summary = analyzePsbt(psbtBase64, wallet, secret)
     store.setPendingPsbt(psbtBase64, summary)
     successHaptic()
