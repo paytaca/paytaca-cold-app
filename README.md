@@ -110,7 +110,7 @@ Design tokens follow Paytaca's `glassmorphic-blue` theme: runtime primary `#42A5
 
 ## Development
 
-Requires Node 22+ (Node 22.18+ or 24.11+ avoids engine warnings from some dev tooling), and the Android SDK / Xcode for native builds.
+Requires Node 22+ (Node 22.18+ or 24.11+ avoids engine warnings from some dev tooling), and the Android SDK / Xcode for native builds. Capacitor 9's Android build needs **JDK 21+**; `npm run build:android` automatically uses Android Studio's bundled JDK 21 if the shell's default Java is older.
 
 ```bash
 npm install
