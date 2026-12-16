@@ -6,7 +6,7 @@
           <img src="/images/paytaca-cold-logo.png" alt="" />
         </div>
         <h1 class="onb-title">Welcome back</h1>
-        <p class="onb-copy">Enter your PIN to unlock your airgapped cold signer.</p>
+        <p class="onb-copy">Enter your PIN to unlock.</p>
       </div>
 
       <div class="lock-pad">
