@@ -6,6 +6,11 @@ declare module '*.vue' {
   export default component
 }
 
+declare module 'process' {
+  const browserProcess: NodeJS.Process
+  export default browserProcess
+}
+
 declare module 'qrcode-generator' {
   interface QrCode {
     addData(data: string, mode?: string): void;

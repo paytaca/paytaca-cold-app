@@ -5,7 +5,7 @@
  * payload is a byte string containing the raw BIP174 bytes. The encoder uses
  * the same fragment sizes and UR library version as paytaca-app.
  */
-import './buffer-global'
+import './node-globals'
 import { UR, UREncoder, URDecoder } from '@ngraveio/bc-ur'
 import { Buffer } from 'buffer'
 import { base64ToBin, binToBase64 } from '@bitauth/libauth'
