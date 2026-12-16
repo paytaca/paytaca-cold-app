@@ -130,10 +130,8 @@ onBeforeUnmount(() => {
 }
 
 .lock-logo {
-  width: 78px;
-  height: 78px;
-  padding: 9px;
-  border-radius: 23px;
+  width: 88px;
+  height: 88px;
 }
 
 .lock-hero .onb-title {

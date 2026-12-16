@@ -66,11 +66,8 @@ onBeforeUnmount(() => {
 }
 
 .privacy-shield__mark .pc-wordmark__mark {
-  width: 46px;
-  height: 48px;
-  border-radius: 14px;
-  padding: 4px;
-  background: rgba(255, 255, 255, 0.96);
-  box-shadow: 0 10px 24px rgba(10, 37, 84, 0.22);
+  width: 48px;
+  height: 52px;
+  filter: drop-shadow(0 8px 18px rgba(10, 37, 84, 0.35));
 }
 </style>

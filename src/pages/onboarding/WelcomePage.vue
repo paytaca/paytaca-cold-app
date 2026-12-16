@@ -66,9 +66,8 @@ const isAdd = computed(() => route.query.add === '1')
 }
 
 .welcome-logo {
-  width: 94px;
-  height: 94px;
-  padding: 11px;
+  width: 100px;
+  height: 100px;
 }
 
 .welcome-hero .onb-title {

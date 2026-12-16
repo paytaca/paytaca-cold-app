@@ -319,16 +319,11 @@ body.body--dark {
 .pc-wordmark__mark {
   width: 32px;
   height: 34px;
-  padding: 3px;
-  border-radius: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  box-shadow: 0 4px 14px rgba(31, 76, 160, 0.22);
-  overflow: hidden;
+  filter: drop-shadow(0 3px 6px rgba(10, 37, 84, 0.32));
 }
 
 .pc-wordmark__mark img {
@@ -876,15 +871,10 @@ textarea.pc-input {
 .onb-logo {
   width: 86px;
   height: 86px;
-  padding: 10px;
-  border-radius: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: rgba(255, 255, 255, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.9);
-  box-shadow: 0 14px 34px rgba(10, 37, 84, 0.24);
-  overflow: hidden;
+  filter: drop-shadow(0 10px 22px rgba(10, 37, 84, 0.32));
 }
 
 .onb-logo img {

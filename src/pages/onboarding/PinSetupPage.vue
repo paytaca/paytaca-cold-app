@@ -132,10 +132,8 @@ function goBack(): void {
 }
 
 .pin-logo {
-  width: 72px;
-  height: 72px;
-  padding: 8px;
-  border-radius: 22px;
+  width: 78px;
+  height: 78px;
 }
 
 .pin-hero .onb-title {
