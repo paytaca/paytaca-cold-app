@@ -41,7 +41,7 @@ const routes: RouteRecordRaw[] = [
         path: 'scan',
         name: 'scan',
         component: () => import('src/pages/signer/ScanPage.vue'),
-        meta: { title: 'Scan unsigned PSBT', back: '/', hideLock: true }
+        meta: { title: 'Scan unsigned PSBT', back: '/', hideLock: true, nav: true }
       },
       {
         path: 'review',

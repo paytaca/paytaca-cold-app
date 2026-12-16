@@ -323,7 +323,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .scan-page {
   padding-top: 12px;
-  padding-bottom: calc(28px + var(--pc-safe-bottom));
+  padding-bottom: calc(112px + var(--pc-safe-bottom));
 }
 
 .scan-head {

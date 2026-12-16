@@ -34,19 +34,19 @@
       </transition>
     </router-view>
 
-    <nav v-if="showNav" class="pc-bottom-nav" aria-label="Main navigation">
+    <nav v-if="showNav" class="pc-bottom-nav" :aria-label="$t('navigation.main_aria')">
       <div class="pc-bottom-nav__inner">
         <router-link to="/" class="pc-nav-item" :class="{ 'pc-nav-item--active': route.name === 'home' }">
-          <q-icon name="shield" />
-          <span>Signer</span>
+          <q-icon name="mdi-shield-home-outline" />
+          <span>{{ $t('navigation.home') }}</span>
         </router-link>
-        <router-link to="/receive" class="pc-nav-item" :class="{ 'pc-nav-item--active': route.name === 'receive' }">
-          <q-icon name="qr_code_2" />
-          <span>Pair &amp; Receive</span>
+        <router-link to="/scan" class="pc-nav-item" :class="{ 'pc-nav-item--active': route.name === 'scan' }">
+          <q-icon name="qr_code_scanner" />
+          <span>{{ $t('navigation.scan_tx') }}</span>
         </router-link>
         <router-link to="/settings" class="pc-nav-item" :class="{ 'pc-nav-item--active': route.name === 'settings' }">
           <q-icon name="settings" />
-          <span>Settings</span>
+          <span>{{ $t('navigation.settings') }}</span>
         </router-link>
       </div>
     </nav>
