@@ -105,7 +105,7 @@ npm run preview          # or: npm run build && npm run start
 
 - `npm run start -- --port 8080` changes the port; `-- --host 0.0.0.0` exposes it on the LAN.
 - The local server (`scripts/serve-spa.mjs`) is a tiny zero-dependency Node static server. It sends the same CSP as a header and serves `dist/` without any remote requests.
-- A known test mnemonic is `abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about` (use **Import seed or key**). It derives `m/44'/145'/0'` and can be re-imported anywhere for deterministic tests.
+- A known test mnemonic is `abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon` (use **Import seed or key**). It derives `m/44'/145'/0'` and can be re-imported anywhere for deterministic tests.
 - **Pair & Receive** shows the BSMS, xpub and receive-address QRs. Use **Scan → Paste PSBT instead** to review/sign a base64 `ur:crypto-psbt`/PSBT without a second device.
 - Browser-mode differences: biometrics are disabled (native only), the vault lives in browser storage (cleared by erasing wallets), and the scanner needs `localhost` or HTTPS for camera access. On plain-HTTP LAN addresses or a desktop without a webcam, use the paste fallback.
 - `npm run dev` uses Vite HMR and serves the same app with a dev-only loopback WebSocket CSP exception; `dist/` is not written in dev mode.
