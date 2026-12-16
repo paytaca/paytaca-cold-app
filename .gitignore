@@ -11,3 +11,7 @@ src-capacitor/android/build/
 src-capacitor/ios/App/Pods/
 src-capacitor/ios/App/App/public/
 src-capacitor/ios/App/CapApp-SPM/symlinks/
+# Ignore all .env files and variants
+.env
+.env.*
+.env*
