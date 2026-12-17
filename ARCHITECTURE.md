@@ -27,6 +27,8 @@ src/
     storage.ts           Preferences / secure storage / biometric adapters
     format.ts            BCH, sats, token and address formatting
     clipboard.ts         local clipboard copy helper
+    screen-security.ts   Capacitor screen-protection plugin bridge
+    screen-protection.ts route and overlay sensitive-screen state
     node-globals.ts      local Buffer/process polyfills for BC-UR dependencies
   stores/
     index.ts             Quasar/Pinia store factory
@@ -81,6 +83,8 @@ scripts/
   vite-plugin-inert-urls.mjs    neutralizes inert framework URL literals
 test/
   core.test.ts           Vitest crypto/PSBT/UR tests
+  screen-security.test.ts  screen-protection bridge tests
+  screen-protection.test.ts  sensitive-screen state tests
 ```
 
 Design tokens follow Paytaca's `glassmorphic-blue` theme: runtime primary `#42A5F5`, secondary `#1565C0`, brand gradient `#3b7bf6 → #3681e8 → #318bda → #2c95cc → #279fbe`, dark page `#273746`, light page `#ecf3f3`, glass cards with 12–20px blur, locally bundled Rubik 300–500.
@@ -148,6 +152,15 @@ npm run audit:offline
 - Decrypted keys, the pending PSBT and the signed PSBT exist only while unlocked / on the signing flow. Locking, backgrounding, or exiting clears them; the signed PSBT is erased when leaving the signed QR screen.
 - A revealed backup exists in component memory only while displayed and is cleared on hide, 60-second auto-hide, wallet switch, and unmount.
 - PIN retry state (`failedAttempts`, `lockoutUntil`, `lastObservedWallTime`) is persisted in Preferences. Attempts 1–3 retry immediately; attempts 4–9 apply 30 s, 1 min, 5 min, 15 min, and 1 hour lockouts. A valid PIN resets the counter and clears the lockout immediately. Each failed verification persists the incremented counter and lockout before returning an error. Clock rollback (`Date.now() < lastObservedWallTime`) extends any active lockout by the backward delta while keeping `lastObservedWallTime` monotonic, so moving the device clock back cannot unlock early. The 10th failed attempt permanently wipes the encrypted vault, wallet metadata, persisted Preferences, and the OS secure-storage biometric key, zeroes transient `Uint8Array` key buffers, clears in-memory state, and returns the app to onboarding.
+
+### Sensitive screen protection
+
+- Route metadata (`sensitiveScreen: true`) marks only seed, WIF/BIP38, backup, and PIN screens: `/onboarding/create`, `/onboarding/import`, `/onboarding/pin`, `/lock`, `/settings/backup`, and `/settings/pin`.
+- `src/core/screen-protection.ts` serializes route and overlay changes so the native state always settles on the latest desired protection state.
+- Android registers `ScreenSecurityPlugin`, which sets or clears `FLAG_SECURE` on the activity window. While active this blocks screenshots and screen recording and hides the app-switcher preview. `FLAG_SECURE` is window-wide, so only screens that display or accept secret/PIN material are marked.
+- `/receive` is intentionally unprotected so receive addresses and pairing QRs can be screenshotted.
+- The SPA/web build is a no-op because browsers cannot block OS screenshots; the existing visibility privacy shield still hides the app when the page is hidden.
+- iOS has no native implementation yet. The shared `ScreenSecurity.setScreenProtected` plugin API and route metadata are platform-neutral so an iOS app-switcher overlay or capture warning can be added later without changing screen policy.
 
 ## Paytaca Pairing & Signing Protocol
 
