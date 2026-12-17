@@ -60,9 +60,9 @@
         </div>
       </section>
 
-      <ReceiveAddressPanel class="home-receive-panel" />
+      <ReceiveAddressPanel class="home-receive-panel pc-gradient-border" />
 
-      <section id="help-section" class="pc-section-card how-card">
+      <section id="help-section" class="pc-section-card how-card pc-gradient-border">
         <SigningGuide />
       </section>
 

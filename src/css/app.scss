@@ -184,6 +184,35 @@ body.body--dark {
   margin-bottom: 14px;
 }
 
+/* Gradient border ring, dark mode only. Mirrors the wallet-card gradient. */
+.pc-gradient-border {
+  position: relative;
+}
+
+@supports ((mask-composite: exclude) or (-webkit-mask-composite: xor)) {
+  body.body--dark .pc-gradient-border {
+    border-color: transparent;
+  }
+
+  body.body--dark .pc-gradient-border::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border-radius: inherit;
+    padding: 1px;
+    background: var(--pc-gradient);
+    pointer-events: none;
+    -webkit-mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor;
+    mask:
+      linear-gradient(#000 0 0) content-box,
+      linear-gradient(#000 0 0);
+    mask-composite: exclude;
+  }
+}
+
 .pc-section-label {
   font-size: 11px;
   font-weight: 500;
