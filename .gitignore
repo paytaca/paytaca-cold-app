@@ -8,6 +8,9 @@ src-capacitor/android/.gradle/
 src-capacitor/android/local.properties
 src-capacitor/android/app/build/
 src-capacitor/android/build/
+src-capacitor/android/.idea/
+src-capacitor/android/app/release/
+src-capacitor/android/gradle/gradle-daemon-jvm.properties
 src-capacitor/ios/App/Pods/
 src-capacitor/ios/App/App/public/
 src-capacitor/ios/App/CapApp-SPM/symlinks/
