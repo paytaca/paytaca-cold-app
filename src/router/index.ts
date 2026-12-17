@@ -1,4 +1,6 @@
+import { nextTick } from 'vue'
 import { createRouter, createWebHashHistory, type RouteRecordRaw } from 'vue-router'
+import { setRouteSensitive } from 'src/core/screen-protection'
 import { useWalletStore } from 'src/stores/wallet'
 
 const routes: RouteRecordRaw[] = [
@@ -10,22 +12,22 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/onboarding/create',
     component: () => import('src/pages/onboarding/CreateSeedPage.vue'),
-    meta: { public: true, hideLock: true }
+    meta: { public: true, hideLock: true, sensitiveScreen: true }
   },
   {
     path: '/onboarding/import',
     component: () => import('src/pages/onboarding/ImportWalletPage.vue'),
-    meta: { public: true, hideLock: true }
+    meta: { public: true, hideLock: true, sensitiveScreen: true }
   },
   {
     path: '/onboarding/pin',
     component: () => import('src/pages/onboarding/PinSetupPage.vue'),
-    meta: { public: true, hideLock: true }
+    meta: { public: true, hideLock: true, sensitiveScreen: true }
   },
   {
     path: '/lock',
     component: () => import('src/pages/LockPage.vue'),
-    meta: { public: true, hideLock: true }
+    meta: { public: true, hideLock: true, sensitiveScreen: true }
   },
   {
     path: '/',
@@ -71,13 +73,13 @@ const routes: RouteRecordRaw[] = [
         path: 'settings/backup',
         name: 'backup',
         component: () => import('src/pages/SeedBackupPage.vue'),
-        meta: { title: 'Wallet backup', back: '/settings', hideLock: true }
+        meta: { title: 'Wallet backup', back: '/settings', hideLock: true, sensitiveScreen: true }
       },
       {
         path: 'settings/pin',
         name: 'change-pin',
         component: () => import('src/pages/ChangePinPage.vue'),
-        meta: { title: 'Change PIN', back: '/settings', hideLock: true }
+        meta: { title: 'Change PIN', back: '/settings', hideLock: true, sensitiveScreen: true }
       }
     ]
   },
@@ -89,9 +91,17 @@ const router = createRouter({
   routes
 })
 
+let navigationGeneration = 0
+
 router.beforeEach(async (to) => {
   const store = useWalletStore()
   if (!store.ready) await store.initialize()
+
+  const allow = async () => {
+    navigationGeneration += 1
+    if (to.meta.sensitiveScreen === true) await setRouteSensitive(true)
+    return true
+  }
 
   const isAddFlow = to.query.add === '1'
   const onboardingRoute = to.path.startsWith('/onboarding')
@@ -101,16 +111,16 @@ router.beforeEach(async (to) => {
       if (store.locked) return '/lock'
       if (!isAddFlow) return '/'
       if (to.path === '/onboarding/pin') return '/settings'
-      return true
+      return allow()
     }
     if (to.path === '/onboarding/pin' && !store.session.pendingSetup) return '/onboarding'
-    return true
+    return allow()
   }
 
   if (!store.hasVault) return '/onboarding'
 
   if (store.locked) {
-    return to.path === '/lock' ? true : '/lock'
+    return to.path === '/lock' ? allow() : '/lock'
   }
 
   if (to.path === '/lock') return '/'
@@ -118,7 +128,16 @@ router.beforeEach(async (to) => {
   if (to.path === '/review' && !store.session.pendingPsbtBase64) return '/'
   if (to.path === '/signed' && !store.session.signedPsbtBase64) return '/'
 
-  return true
+  return allow()
+})
+
+router.afterEach(async (to) => {
+  if (to.meta.sensitiveScreen === true) return
+  const generation = navigationGeneration
+  await nextTick()
+  if (generation !== navigationGeneration) return
+  if (to.fullPath !== router.currentRoute.value.fullPath) return
+  await setRouteSensitive(false)
 })
 
 export default router

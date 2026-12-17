@@ -7,5 +7,6 @@ declare module 'vue-router' {
     nav?: boolean;
     hideLock?: boolean;
     public?: boolean;
+    sensitiveScreen?: boolean;
   }
 }
