@@ -9,7 +9,23 @@
       <h1 class="pc-title">{{ stageTitle }}</h1>
       <p class="pc-subtitle">{{ stageCopy }}</p>
 
-      <PinPad v-model="pin" :disabled="checking" :error-signal="errorSignal" @complete="onComplete" />
+      <div v-if="store.failedAttempts >= 7" class="changepin-warning" role="alert">
+        <q-icon name="warning_amber" />
+        <div>
+          <p class="changepin-warning__title">{{ warningAttemptsText }}</p>
+          <p class="changepin-warning__hint">{{ $t('pin.warning.restore_hint') }}</p>
+        </div>
+      </div>
+
+      <PinPad
+        v-model="pin"
+        :disabled="checking || store.isLockedOut"
+        :error-signal="errorSignal"
+        @complete="onComplete"
+      />
+      <p v-if="store.isLockedOut" class="changepin-error" role="alert">
+        {{ $t('pin.lockout.countdown', { time: lockoutTime }) }}
+      </p>
       <p v-if="error" class="changepin-error" role="alert">{{ error }}</p>
     </section>
   </div>
@@ -19,13 +35,16 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
+import { useI18n } from 'vue-i18n'
 import PinPad from 'src/components/PinPad.vue'
-import { useWalletStore } from 'src/stores/wallet'
+import { formatCountdown } from 'src/core/format'
+import { PinAttemptError, useWalletStore } from 'src/stores/wallet'
 
 type Stage = 'current' | 'new' | 'confirm'
 
 const router = useRouter()
 const $q = useQuasar()
+const { t } = useI18n()
 const store = useWalletStore()
 
 const stage = ref<Stage>('current')
@@ -35,6 +54,13 @@ const newPin = ref('')
 const error = ref('')
 const errorSignal = ref(0)
 const checking = ref(false)
+const lockoutTime = computed(() => formatCountdown(store.lockoutRemainingMs))
+const warningAttemptsText = computed(() =>
+  t('pin.warning.attempts_left', { count: store.remainingAttempts }, store.remainingAttempts)
+)
+const currentPinIncorrectText = computed(() =>
+  t('pin.errors.current_pin_incorrect', { count: store.remainingAttempts }, store.remainingAttempts)
+)
 
 const stepIndex = computed(() => (stage.value === 'current' ? 1 : stage.value === 'new' ? 2 : 3))
 
@@ -70,6 +96,10 @@ function backTo(stageName: Stage): void {
 
 async function onComplete(value: string): Promise<void> {
   if (checking.value) return
+  if (store.isLockedOut) {
+    fail('')
+    return
+  }
   error.value = ''
 
   if (stage.value === 'current') {
@@ -77,11 +107,22 @@ async function onComplete(value: string): Promise<void> {
     try {
       const ok = await store.verifyPin(value)
       if (!ok) {
-        fail('Current PIN is incorrect')
+        fail(currentPinIncorrectText.value)
         return
       }
       currentPin.value = value
       backTo('new')
+    } catch (e) {
+      if (!store.hasVault) {
+        $q.notify({ type: 'negative', message: t('pin.errors.vault_wiped'), timeout: 5000 })
+        await router.replace('/onboarding')
+        return
+      }
+      if (e instanceof PinAttemptError && e.reason === 'locked_out') {
+        fail('')
+      } else {
+        fail(e instanceof Error ? e.message : t('common.validation.generic'))
+      }
     } finally {
       checking.value = false
     }
@@ -97,7 +138,7 @@ async function onComplete(value: string): Promise<void> {
   if (value !== newPin.value) {
     newPin.value = ''
     backTo('new')
-    fail('PINs did not match. Choose a new PIN.')
+    fail(t('common.validation.pin_mismatch'))
     return
   }
 
@@ -110,7 +151,20 @@ async function onComplete(value: string): Promise<void> {
     pin.value = ''
     await router.replace('/settings')
   } catch (e) {
-    fail(e instanceof Error ? e.message : 'Unable to change PIN')
+    if (!store.hasVault) {
+      $q.notify({ type: 'negative', message: t('pin.errors.vault_wiped'), timeout: 5000 })
+      await router.replace('/onboarding')
+      return
+    }
+    if (e instanceof PinAttemptError && e.reason === 'locked_out') {
+      fail('')
+    } else if (e instanceof PinAttemptError && e.reason === 'invalid_pin') {
+      fail(currentPinIncorrectText.value)
+    } else if (e instanceof Error && e.message === 'Current PIN is incorrect') {
+      fail(currentPinIncorrectText.value)
+    } else {
+      fail(e instanceof Error ? e.message : 'Unable to change PIN')
+    }
   } finally {
     checking.value = false
   }
@@ -184,5 +238,38 @@ async function onComplete(value: string): Promise<void> {
   color: var(--pc-negative);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.changepin-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  max-width: 320px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(229, 72, 77, 0.12);
+  border: 1px solid rgba(229, 72, 77, 0.35);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.changepin-warning .q-icon {
+  flex: none;
+  margin-top: 1px;
+  font-size: 18px;
+  color: var(--pc-negative);
+}
+
+.changepin-warning__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.changepin-warning__hint {
+  margin: 4px 0 0;
+  color: var(--pc-text-muted);
 }
 </style>

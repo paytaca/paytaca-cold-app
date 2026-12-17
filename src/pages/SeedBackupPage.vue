@@ -22,7 +22,23 @@
 
       <div class="backup-or"><span>or enter PIN</span></div>
 
-      <PinPad v-model="pin" :disabled="checking" :error-signal="errorSignal" @complete="unlockPin" />
+      <div v-if="store.failedAttempts >= 7" class="backup-lock-warning" role="alert">
+        <q-icon name="warning_amber" />
+        <div>
+          <p class="backup-lock-warning__title">{{ warningAttemptsText }}</p>
+          <p class="backup-lock-warning__hint">{{ $t('pin.warning.restore_hint') }}</p>
+        </div>
+      </div>
+
+      <PinPad
+        v-model="pin"
+        :disabled="checking || store.isLockedOut"
+        :error-signal="errorSignal"
+        @complete="unlockPin"
+      />
+      <p v-if="store.isLockedOut" class="backup-error" role="alert">
+        {{ $t('pin.lockout.countdown', { time: lockoutTime }) }}
+      </p>
       <p v-if="error" class="backup-error" role="alert">{{ error }}</p>
     </section>
 
@@ -73,11 +89,18 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
+import { useQuasar } from 'quasar'
+import { useI18n } from 'vue-i18n'
 import PinPad from 'src/components/PinPad.vue'
+import { formatCountdown } from 'src/core/format'
 import { authenticateBiometric } from 'src/core/storage'
 import type { WalletSecret } from 'src/core/wallet'
-import { useWalletStore } from 'src/stores/wallet'
+import { PinAttemptError, useWalletStore } from 'src/stores/wallet'
 
+const router = useRouter()
+const $q = useQuasar()
+const { t } = useI18n()
 const store = useWalletStore()
 
 const wallet = computed(() => store.activeWallet)
@@ -89,6 +112,13 @@ const pin = ref('')
 const checking = ref(false)
 const error = ref('')
 const errorSignal = ref(0)
+const lockoutTime = computed(() => formatCountdown(store.lockoutRemainingMs))
+const warningAttemptsText = computed(() =>
+  t('pin.warning.attempts_left', { count: store.remainingAttempts }, store.remainingAttempts)
+)
+const invalidPinText = computed(() =>
+  t('pin.errors.invalid_pin', { count: store.remainingAttempts }, store.remainingAttempts)
+)
 let autoHideTimer: ReturnType<typeof setTimeout> | null = null
 
 function resetPad(): void {
@@ -98,16 +128,34 @@ function resetPad(): void {
 
 async function unlockPin(value: string): Promise<void> {
   if (checking.value) return
+  if (store.isLockedOut) {
+    resetPad()
+    return
+  }
   checking.value = true
   error.value = ''
   try {
     const ok = await store.verifyPin(value)
     if (!ok) {
-      error.value = 'Incorrect PIN'
+      error.value = invalidPinText.value
       resetPad()
       return
     }
     showBackup()
+  } catch (e) {
+    if (!store.hasVault) {
+      $q.notify({ type: 'negative', message: t('pin.errors.vault_wiped'), timeout: 5000 })
+      await router.replace('/onboarding')
+      return
+    }
+    if (e instanceof PinAttemptError && e.reason === 'locked_out') {
+      error.value = ''
+    } else if (e instanceof PinAttemptError && e.reason === 'invalid_pin') {
+      error.value = invalidPinText.value
+    } else {
+      error.value = e instanceof Error ? e.message : t('common.validation.generic')
+    }
+    resetPad()
   } finally {
     checking.value = false
   }
@@ -252,6 +300,38 @@ onBeforeUnmount(() => {
   background: rgba(229, 72, 77, 0.12);
   color: var(--pc-negative);
   font-size: 12px;
+}
+
+.backup-lock-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  max-width: 300px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(229, 72, 77, 0.12);
+  border: 1px solid rgba(229, 72, 77, 0.35);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.backup-lock-warning .q-icon {
+  flex: none;
+  margin-top: 1px;
+  font-size: 18px;
+  color: var(--pc-negative);
+}
+
+.backup-lock-warning__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.backup-lock-warning__hint {
+  margin: 4px 0 0;
+  color: var(--pc-text-muted);
 }
 
 .backup-warning {

@@ -10,9 +10,23 @@
       </div>
 
       <div class="lock-pad">
-        <PinPad v-model="pin" :disabled="submitting || lockSeconds > 0" :error-signal="errorSignal" @complete="onComplete" />
+        <div v-if="store.failedAttempts >= 7" class="lock-warning" role="alert">
+          <q-icon name="warning_amber" />
+          <div>
+            <p class="lock-warning__title">{{ warningAttemptsText }}</p>
+            <p class="lock-warning__hint">{{ $t('pin.warning.restore_hint') }}</p>
+          </div>
+        </div>
+        <PinPad
+          v-model="pin"
+          :disabled="submitting || store.isLockedOut"
+          :error-signal="errorSignal"
+          @complete="onComplete"
+        />
+        <p v-if="store.isLockedOut" class="lock-error" role="alert">
+          {{ $t('pin.lockout.countdown', { time: lockoutTime }) }}
+        </p>
         <p v-if="error" class="lock-error" role="alert">{{ error }}</p>
-        <p v-else-if="lockSeconds > 0" class="lock-error" role="alert">Too many attempts. Try again in {{ lockSeconds }}s.</p>
       </div>
 
       <div class="lock-actions">
@@ -31,24 +45,31 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
+import { useI18n } from 'vue-i18n'
 import PinPad from 'src/components/PinPad.vue'
-import { useWalletStore } from 'src/stores/wallet'
+import { formatCountdown } from 'src/core/format'
+import { PinAttemptError, useWalletStore } from 'src/stores/wallet'
 
 const router = useRouter()
 const $q = useQuasar()
+const { t } = useI18n()
 const store = useWalletStore()
 
 const pin = ref('')
 const error = ref('')
 const errorSignal = ref(0)
 const submitting = ref(false)
-const now = ref(Date.now())
-let clock: ReturnType<typeof setInterval> | null = null
 
-const lockSeconds = computed(() => Math.max(0, Math.ceil((store.pinLockUntil - now.value) / 1000)))
+const lockoutTime = computed(() => formatCountdown(store.lockoutRemainingMs))
+const warningAttemptsText = computed(() =>
+  t('pin.warning.attempts_left', { count: store.remainingAttempts }, store.remainingAttempts)
+)
+const invalidPinText = computed(() =>
+  t('pin.errors.invalid_pin', { count: store.remainingAttempts }, store.remainingAttempts)
+)
 
 function resetPad(): void {
   pin.value = ''
@@ -57,7 +78,7 @@ function resetPad(): void {
 
 async function onComplete(value: string): Promise<void> {
   if (submitting.value) return
-  if (lockSeconds.value > 0) {
+  if (store.isLockedOut) {
     resetPad()
     return
   }
@@ -67,7 +88,18 @@ async function onComplete(value: string): Promise<void> {
     await store.unlockWithPin(value)
     await router.replace('/')
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Unable to unlock'
+    if (!store.hasVault) {
+      $q.notify({ type: 'negative', message: t('pin.errors.vault_wiped'), timeout: 5000 })
+      await router.replace('/onboarding')
+      return
+    }
+    if (e instanceof PinAttemptError && e.reason === 'invalid_pin') {
+      error.value = invalidPinText.value
+    } else if (e instanceof PinAttemptError && e.reason === 'locked_out') {
+      error.value = ''
+    } else {
+      error.value = e instanceof Error ? e.message : t('common.validation.generic')
+    }
     resetPad()
   } finally {
     submitting.value = false
@@ -104,17 +136,7 @@ function confirmReset(): void {
 }
 
 onMounted(() => {
-  if (!store.hasVault) {
-    void router.replace('/onboarding')
-    return
-  }
-  clock = setInterval(() => {
-    now.value = Date.now()
-  }, 500)
-})
-
-onBeforeUnmount(() => {
-  if (clock) clearInterval(clock)
+  if (!store.hasVault) void router.replace('/onboarding')
 })
 </script>
 
@@ -158,6 +180,38 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(255, 190, 190, 0.45);
   font-size: 12px;
   line-height: 1.4;
+}
+
+.lock-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 320px;
+  margin: 0 auto 14px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(110, 10, 20, 0.72);
+  border: 1px solid rgba(255, 190, 190, 0.55);
+  text-align: left;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.lock-warning .q-icon {
+  flex: none;
+  margin-top: 1px;
+  font-size: 18px;
+  color: #ffd27a;
+}
+
+.lock-warning__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.lock-warning__hint {
+  margin: 4px 0 0;
+  color: rgba(255, 255, 255, 0.82);
 }
 
 .lock-actions {
