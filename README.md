@@ -11,8 +11,19 @@ For system design, security boundaries, BSMS/PSBT protocols, and build invariant
 - 🔗 **Wallet-agnostic PSBT signing** — sign any PSBT delivered as an animated BC-UR QR code, not just Paytaca's; it pairs naturally with Paytaca's Read-Only Wallet.
 - 👁️ **Watch-only pairing** — export a BSMS 1.0 record, xpub, and receive-address QRs for Paytaca's Read-Only Wallet.
 - 🧾 **Transaction and CashToken review** — inspect recipients, change, fee, and CashToken details before signing.
+- 🧩 **P2SH-Multisig PSBT signing support** — inspect and sign compressed-key m-of-n P2SH multisig transactions, including Paytaca multisig wallets, with cosigner selection on one device.
 - 📷 **Animated QR signing** — ingest unsigned PSBTs and return partially signed PSBTs over BC-UR QRs, interoperable with any BC-UR compatible wallet.
 - 🛡️ **Encrypted vault** — PIN- and biometric-protected storage with secrets decrypted only on demand.
+
+### P2SH-Multisig PSBT signing support
+
+Paytaca Cold signs standard compressed-key P2SH m-of-n multisig inputs in addition to single-signature P2PKH inputs:
+
+- Reads each input's redeem script, verifies it against the P2SH locking script, and reports the multisig threshold and public keys.
+- Matches BIP32 derivations against every wallet stored on the device using fingerprint, derivation path, and derived public key, rather than only the active wallet.
+- Signs P2SH multisig inputs with Schnorr (`BCH_SIGHASH_ALL_FORKID`), matching Paytaca's multisig PSBTs, while preserving existing maps and partial signatures so the PSBT can continue through multi-device signing rounds.
+- Lets you choose which matching wallets on the device sign the transaction: one matching wallet is selected automatically, while multiple matches open a signer selection dialog.
+- Shows multisig inputs, recipient and change addresses, derivation paths, Paytaca purpose tags, and other PSBT metadata on the review screen. Outputs tagged as internal change without a redeem script stay under Recipients with an unverified-change notice based only on the tag and derivation path.
 
 ## Building and installing on an offline device
 
