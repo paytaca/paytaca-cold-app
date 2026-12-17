@@ -44,8 +44,15 @@ import {
 } from '../src/core/psbt'
 import { PsbtUrCollector, createPsbtUrEncoder } from '../src/core/ur'
 import {
+  createPinAttemptState,
   createVault,
   decryptVaultWithKey,
+  normalizePinAttemptState,
+  PIN_BACKOFF_MS,
+  PIN_MAX_ATTEMPTS,
+  reconcilePinAttemptState,
+  recordFailedPinAttempt,
+  resetPinAttemptState,
   rewrapVaultPin,
   sealVaultSecret,
   unsealVaultSecret,
@@ -901,6 +908,94 @@ describe('P2SH multisig signing', () => {
     expect(() =>
       signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], { [walletA.metadata.id]: walletA.secret })
     ).toThrow(/already finalized/)
+  })
+})
+
+describe('PIN retry policy', () => {
+  it('applies the exact backoff schedule across attempts 1 through 9', () => {
+    const expectedDelays: Record<number, number> = {
+      1: 0,
+      2: 0,
+      3: 0,
+      4: 30_000,
+      5: 60_000,
+      6: 300_000,
+      7: 900_000,
+      8: 3_600_000,
+      9: 3_600_000
+    }
+    for (let attempt = 1; attempt <= 9; attempt++) {
+      expect(PIN_BACKOFF_MS[attempt]).toBe(expectedDelays[attempt])
+    }
+
+    const base = 1_700_000_000_000
+    let state = createPinAttemptState(base)
+    for (let attempt = 1; attempt <= 9; attempt++) {
+      const now = base + attempt * 1_000
+      state = recordFailedPinAttempt(state, now)
+      expect(state.failedAttempts).toBe(attempt)
+      expect(state.lastObservedWallTime).toBe(now)
+      const delay = expectedDelays[attempt]!
+      expect(state.lockoutUntil).toBe(delay > 0 ? now + delay : 0)
+    }
+    expect(state.failedAttempts).toBe(PIN_MAX_ATTEMPTS - 1)
+    expect(state.lockoutUntil).toBe(base + 9_000 + 3_600_000)
+  })
+
+  it('reaches the hard limit on attempt 10 and clamps persisted counters', () => {
+    const base = 1_700_000_000_000
+    const state = { failedAttempts: 9, lockoutUntil: 0, lastObservedWallTime: base }
+    const finalState = recordFailedPinAttempt(state, base + 1_000)
+    expect(finalState.failedAttempts).toBe(PIN_MAX_ATTEMPTS)
+    expect(finalState.lockoutUntil).toBe(0)
+    expect(normalizePinAttemptState({ failedAttempts: 99 }, base).failedAttempts).toBe(PIN_MAX_ATTEMPTS)
+    expect(normalizePinAttemptState({ failedAttempts: -5 }, base).failedAttempts).toBe(0)
+    expect(normalizePinAttemptState(null, base)).toEqual(createPinAttemptState(base))
+  })
+
+  it('resets failedAttempts and lockout state on a valid PIN', () => {
+    const base = 1_700_000_000_000
+    const state = { failedAttempts: 7, lockoutUntil: base + 900_000, lastObservedWallTime: base }
+    expect(resetPinAttemptState(base + 200_000)).toEqual({
+      failedAttempts: 0,
+      lockoutUntil: 0,
+      lastObservedWallTime: base + 200_000
+    })
+    expect(state.failedAttempts).toBe(7)
+  })
+
+  it('extends an active lockout when the system clock moves backward', () => {
+    const base = 1_700_000_000_000
+    const state = { failedAttempts: 4, lockoutUntil: base + 30_000, lastObservedWallTime: base }
+    const rolledBack = reconcilePinAttemptState(state, base - 10_000)
+    expect(rolledBack.lockoutUntil).toBe(base + 40_000)
+    expect(rolledBack.lockoutUntil - (base - 10_000)).toBe(50_000)
+    expect(rolledBack.lastObservedWallTime).toBe(base)
+    expect(rolledBack.failedAttempts).toBe(4)
+
+    const expired = reconcilePinAttemptState(
+      { failedAttempts: 4, lockoutUntil: base + 30_000, lastObservedWallTime: base + 30_000 },
+      base + 30_000
+    )
+    expect(expired.lockoutUntil).toBe(base + 30_000)
+    const rollbackBeforeExpiry = reconcilePinAttemptState(
+      { failedAttempts: 4, lockoutUntil: base + 30_000, lastObservedWallTime: base + 35_000 },
+      base + 10_000
+    )
+    expect(rollbackBeforeExpiry.lockoutUntil).toBe(base + 55_000)
+    expect(rollbackBeforeExpiry.lastObservedWallTime).toBe(base + 35_000)
+
+    let lockoutSetDuringRollback = recordFailedPinAttempt(
+      { failedAttempts: 3, lockoutUntil: 0, lastObservedWallTime: base },
+      base - 10_000
+    )
+    expect(lockoutSetDuringRollback.lockoutUntil).toBe(base - 10_000 + 30_000)
+    lockoutSetDuringRollback = reconcilePinAttemptState(
+      { ...lockoutSetDuringRollback, lockoutUntil: base - 10_000 + 30_000 },
+      base - 10_000 + 1_000
+    )
+    expect(lockoutSetDuringRollback.lockoutUntil).toBe(base + 29_000)
+    expect(lockoutSetDuringRollback.lastObservedWallTime).toBe(base)
   })
 })
 

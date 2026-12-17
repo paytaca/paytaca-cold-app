@@ -147,6 +147,7 @@ npm run audit:offline
 - Legacy v1 vaults are upgraded on unlock: the old payload is opened once, each secret is re-sealed separately, and the v2 vault is saved under the same vault key.
 - Decrypted keys, the pending PSBT and the signed PSBT exist only while unlocked / on the signing flow. Locking, backgrounding, or exiting clears them; the signed PSBT is erased when leaving the signed QR screen.
 - A revealed backup exists in component memory only while displayed and is cleared on hide, 60-second auto-hide, wallet switch, and unmount.
+- PIN retry state (`failedAttempts`, `lockoutUntil`, `lastObservedWallTime`) is persisted in Preferences. Attempts 1–3 retry immediately; attempts 4–9 apply 30 s, 1 min, 5 min, 15 min, and 1 hour lockouts. A valid PIN resets the counter and clears the lockout immediately. Each failed verification persists the incremented counter and lockout before returning an error. Clock rollback (`Date.now() < lastObservedWallTime`) extends any active lockout by the backward delta while keeping `lastObservedWallTime` monotonic, so moving the device clock back cannot unlock early. The 10th failed attempt permanently wipes the encrypted vault, wallet metadata, persisted Preferences, and the OS secure-storage biometric key, zeroes transient `Uint8Array` key buffers, clears in-memory state, and returns the app to onboarding.
 
 ## Paytaca Pairing & Signing Protocol
 
