@@ -28,7 +28,7 @@ import {
   type StoredVault,
   type VaultPayload
 } from 'src/core/vault'
-import { signPsbt, type PsbtSummary } from 'src/core/psbt'
+import { signPsbtForWallets, type PsbtSummary } from 'src/core/psbt'
 
 export type ThemeMode = 'light' | 'dark' | 'system'
 
@@ -41,6 +41,7 @@ interface SessionState {
   pendingSetup: PendingSetup | null;
   pendingPsbtBase64: string;
   pendingSummary: PsbtSummary | null;
+  selectedSigningWalletIds: string[];
   signedPsbtBase64: string;
   signedSummary: PsbtSummary | null;
 }
@@ -79,6 +80,7 @@ export const useWalletStore = defineStore('wallet', () => {
     pendingSetup: null,
     pendingPsbtBase64: '',
     pendingSummary: null,
+    selectedSigningWalletIds: [],
     signedPsbtBase64: '',
     signedSummary: null
   })
@@ -141,14 +143,20 @@ export const useWalletStore = defineStore('wallet', () => {
     await saveVaultFile(nextFile)
   }
 
-  /** Decrypt only the active wallet's secret for an immediate operation. */
-  function getActiveSecret(): WalletSecret {
+  /** Decrypt a single wallet's secret on demand for an immediate operation. */
+  function unsealSecretById(id: string): WalletSecret {
     const key = requireUnlocked()
-    const id = activeWalletId.value
-    if (!id || !wallets.value.some((wallet) => wallet.id === id)) throw new Error('No active wallet')
+    if (!id || !wallets.value.some((wallet) => wallet.id === id)) throw new Error('Wallet not found')
     const sealed = sealedSecrets.value[id]
     if (!sealed) throw new Error('Wallet secret is missing')
     return unsealVaultSecret(key, sealed)
+  }
+
+  /** Decrypt only the active wallet's secret for an immediate operation. */
+  function getActiveSecret(): WalletSecret {
+    const id = activeWalletId.value
+    if (!id || !wallets.value.some((wallet) => wallet.id === id)) throw new Error('No active wallet')
+    return unsealSecretById(id)
   }
 
   async function setupVault(pending: PendingSetup, pin: string, enableBiometrics: boolean): Promise<void> {
@@ -233,6 +241,7 @@ export const useWalletStore = defineStore('wallet', () => {
       pendingSetup: null,
       pendingPsbtBase64: '',
       pendingSummary: null,
+      selectedSigningWalletIds: [],
       signedPsbtBase64: '',
       signedSummary: null
     }
@@ -270,6 +279,7 @@ export const useWalletStore = defineStore('wallet', () => {
       pendingSetup: null,
       pendingPsbtBase64: '',
       pendingSummary: null,
+      selectedSigningWalletIds: [],
       signedPsbtBase64: '',
       signedSummary: null
     }
@@ -325,6 +335,7 @@ export const useWalletStore = defineStore('wallet', () => {
       pendingSetup: null,
       pendingPsbtBase64: '',
       pendingSummary: null,
+      selectedSigningWalletIds: [],
       signedPsbtBase64: '',
       signedSummary: null
     }
@@ -337,25 +348,36 @@ export const useWalletStore = defineStore('wallet', () => {
   function setPendingPsbt(psbtBase64: string, summary: PsbtSummary): void {
     session.value.pendingPsbtBase64 = psbtBase64
     session.value.pendingSummary = summary
+    // A single matching wallet signs without extra confirmation; multiple
+    // matches are chosen in the signer dialog on ReviewPage.
+    session.value.selectedSigningWalletIds = summary.signingWalletIds.length === 1 ? [...summary.signingWalletIds] : []
     session.value.signedPsbtBase64 = ''
     session.value.signedSummary = null
+  }
+
+  function setSelectedSigningWalletIds(ids: string[]): void {
+    session.value.selectedSigningWalletIds = Array.from(new Set(ids))
   }
 
   function clearPendingPsbt(): void {
     session.value.pendingPsbtBase64 = ''
     session.value.pendingSummary = null
+    session.value.selectedSigningWalletIds = []
   }
 
-  function signPendingPsbt(): void {
-    const wallet = activeWallet.value
-    if (!wallet) throw new Error('No active wallet')
+  function signPendingPsbt(selectedWalletIds?: string[]): void {
     if (!session.value.pendingPsbtBase64) throw new Error('No transaction to sign')
-    const secret = getActiveSecret()
-    const result = signPsbt(session.value.pendingPsbtBase64, wallet, secret)
+    const selectedIds = selectedWalletIds ?? session.value.selectedSigningWalletIds
+    const ids = Array.from(new Set(selectedIds.filter((id) => wallets.value.some((wallet) => wallet.id === id))))
+    if (ids.length === 0) throw new Error('Select at least one wallet to sign with')
+    const secrets: Record<string, WalletSecret> = {}
+    for (const id of ids) secrets[id] = unsealSecretById(id)
+    const result = signPsbtForWallets(session.value.pendingPsbtBase64, wallets.value, secrets)
     session.value.signedPsbtBase64 = result.signedPsbtBase64
     session.value.signedSummary = result.summary
     session.value.pendingPsbtBase64 = ''
     session.value.pendingSummary = null
+    session.value.selectedSigningWalletIds = []
   }
 
   function clearSignedPsbt(): void {
@@ -398,6 +420,7 @@ export const useWalletStore = defineStore('wallet', () => {
     applyTheme,
     setPendingSetup,
     setPendingPsbt,
+    setSelectedSigningWalletIds,
     clearPendingPsbt,
     signPendingPsbt,
     clearSignedPsbt

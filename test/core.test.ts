@@ -7,11 +7,15 @@ import {
   binToBase64,
   binToHex,
   cashAddressToLockingBytecode,
+  decodeTransaction,
   encodeLockingBytecodeP2pkh,
   encodeTransaction,
+  generateSigningSerializationBCH,
   hash160,
+  hash256,
   hashTransaction,
-  hexToBin
+  hexToBin,
+  secp256k1
 } from '@bitauth/libauth'
 import { descriptorChecksum, buildBsmsRecord, parseBsmsRecord } from '../src/core/bsms'
 import {
@@ -26,11 +30,14 @@ import {
   validateMnemonic
 } from '../src/core/wallet'
 import {
+  BCH_SIGHASH_ALL_FORKID,
   BCH_SIGHASH_ALL_UTXOS_FORKID,
   analyzePsbt,
+  analyzePsbtForWallets,
   parsePsbtBase64,
   serializePsbtBase64,
   signPsbt,
+  signPsbtForWallets,
   type PsbtEntry,
   type PsbtMap,
   type RawPsbt
@@ -395,6 +402,7 @@ describe('PSBT analysis and signing', () => {
     expect(summary.psbtVersion).toBe(145)
     expect(summary.origin).toBe('paytaca-wallet')
     expect(summary.purpose).toBe('send-bch')
+    expect(summary.metadata).toEqual({ origin: 'paytaca-wallet' })
     expect(summary.totalInputSatoshis).toBe(100_000n)
     expect(summary.totalOutputSatoshis).toBe(99_000n)
     expect(summary.feeSatoshis).toBe(1_000n)
@@ -404,6 +412,35 @@ describe('PSBT analysis and signing', () => {
     expect(summary.changeOutputs).toHaveLength(1)
     expect(summary.changeOutputs[0]!.valueSatoshis).toBe(39_000n)
     expect(summary.inputs[0]!.signingPath).toBe("m/44'/145'/0'/0/0")
+  })
+
+  it('exposes non-purpose metadata from both Paytaca proprietary namespaces', () => {
+    const { wallet, psbt } = makePsbtFixture()
+    const proprietaryKey = (identifier: string, subtype: number, subKey: string) => {
+      const encoded = new TextEncoder().encode(identifier)
+      return concat(
+        Uint8Array.from([0xfc, encoded.length]),
+        encoded,
+        Uint8Array.from([subtype]),
+        new TextEncoder().encode(subKey)
+      )
+    }
+    const withMetadata: RawPsbt = {
+      ...psbt,
+      global: map([
+        ...psbt.global.entries,
+        { key: proprietaryKey('paytaca', 3, 'network'), value: new TextEncoder().encode('mainnet') },
+        { key: proprietaryKey('paytaca', 4, 'creator'), value: new TextEncoder().encode('Paytaca') },
+        { key: proprietaryKey('metadata', 3, 'network'), value: new TextEncoder().encode('mainnet') },
+        { key: proprietaryKey('metadata', 1, 'origin'), value: new TextEncoder().encode('paytaca-wallet') }
+      ])
+    }
+    const summary = analyzePsbt(serializePsbtBase64(withMetadata), wallet.metadata, wallet.secret)
+    expect(summary.metadata).toEqual({
+      origin: 'paytaca-wallet',
+      network: 'mainnet',
+      creator: 'Paytaca'
+    })
   })
 
   it('accepts paytaca-app output maps after the extra input-section padding byte', () => {
@@ -495,6 +532,375 @@ describe('PSBT analysis and signing', () => {
     expect(summary.recipients[0]!.token?.amount).toBe(123_456n)
     expect(summary.recipients[0]!.token?.nft?.capability).toBe('mutable')
     expect(summary.recipients[0]!.token?.nft?.commitment).toBe('010203')
+  })
+})
+
+const MNEMONIC_B = 'legal winner thank year wave sausage worth useful legal winner thank yellow'
+const MNEMONIC_C = 'letter advice cage absurd amount doctor acoustic avoid letter advice cage above'
+const INPUT_PATH = "m/44'/145'/0'/0/0"
+const CHANGE_PATH = "m/44'/145'/0'/1/0"
+const INPUT_PATH_INDEXES = [hardened(44), hardened(145), hardened(0), 0, 0]
+const CHANGE_PATH_INDEXES = [hardened(44), hardened(145), hardened(0), 1, 0]
+
+function makeMultisigPsbtFixture() {
+  const walletA = importMnemonicWallet('Cold A', MNEMONIC)
+  const walletB = importMnemonicWallet('Cold B', MNEMONIC_B)
+  const walletC = importMnemonicWallet('Cold C', MNEMONIC_C)
+  const cosigners = [walletA, walletB, walletC]
+  const inputKeys = cosigners.map((wallet) => deriveSigningKey(wallet.secret, INPUT_PATH))
+  const changeKeys = cosigners.map((wallet) => deriveSigningKey(wallet.secret, CHANGE_PATH))
+
+  const buildRedeemScript = (keys: { publicKey: Uint8Array }[]): Uint8Array =>
+    concat(
+      Uint8Array.from([0x52]),
+      ...keys.flatMap((key) => [Uint8Array.from([0x21]), key.publicKey]),
+      Uint8Array.from([0x53, 0xae])
+    )
+  const toP2sh = (redeemScript: Uint8Array): Uint8Array =>
+    concat(Uint8Array.from([0xa9, 0x14]), hash160(redeemScript), Uint8Array.from([0x87]))
+  const redeemScript = buildRedeemScript(inputKeys)
+  const changeRedeemScript = buildRedeemScript(changeKeys)
+  const inputLockingBytecode = toP2sh(redeemScript)
+  const changeLockingBytecode = toP2sh(changeRedeemScript)
+
+  const recipientAddress = cashAddressToLockingBytecode(RECIPIENT)
+  if (typeof recipientAddress === 'string') throw new Error(recipientAddress)
+
+  const prevTx = {
+    version: 2,
+    locktime: 0,
+    inputs: [
+      {
+        outpointIndex: 0,
+        outpointTransactionHash: hexToBin('22'.repeat(32)),
+        sequenceNumber: 0xfffffffe,
+        unlockingBytecode: new Uint8Array()
+      }
+    ],
+    outputs: [{ lockingBytecode: inputLockingBytecode, valueSatoshis: 100_000n }]
+  }
+  const prevRaw = encodeTransaction(prevTx)
+  const prevTxid = hashTransaction(prevRaw)
+
+  const unsignedTx = {
+    version: 2,
+    locktime: 0,
+    inputs: [
+      {
+        outpointIndex: 0,
+        outpointTransactionHash: hexToBin(prevTxid),
+        sequenceNumber: 0xfffffffe,
+        unlockingBytecode: new Uint8Array()
+      }
+    ],
+    outputs: [
+      { lockingBytecode: recipientAddress.bytecode, valueSatoshis: 60_000n },
+      { lockingBytecode: changeLockingBytecode, valueSatoshis: 39_000n }
+    ]
+  }
+  const unsignedRaw = encodeTransaction(unsignedTx)
+
+  const derivationEntry = (
+    key: { publicKey: Uint8Array },
+    wallet: { metadata: WalletMetadata },
+    indexes: number[]
+  ): PsbtEntry => entry(0x06, key.publicKey, derivationValue(wallet.metadata.fingerprint, indexes))
+
+  const psbt: RawPsbt = {
+    global: map([
+      entry(0x00, new Uint8Array(), unsignedRaw),
+      entry(0xfb, new Uint8Array(), u32(145))
+    ]),
+    inputs: [
+      map([
+        entry(0x00, new Uint8Array(), prevRaw),
+        entry(0x03, new Uint8Array(), u32(BCH_SIGHASH_ALL_FORKID)),
+        entry(0x04, new Uint8Array(), redeemScript),
+        ...cosigners.map((wallet, index) => derivationEntry(inputKeys[index]!, wallet, INPUT_PATH_INDEXES))
+      ])
+    ],
+    outputs: [
+      map(),
+      map([
+        entry(0x00, new Uint8Array(), changeRedeemScript),
+        ...cosigners.map((wallet, index) => entry(0x02, changeKeys[index]!.publicKey, derivationValue(wallet.metadata.fingerprint, CHANGE_PATH_INDEXES)))
+      ])
+    ]
+  }
+
+  return {
+    walletA,
+    walletB,
+    walletC,
+    cosigners,
+    inputKeys,
+    changeKeys,
+    redeemScript,
+    changeRedeemScript,
+    prevRaw,
+    unsignedRaw,
+    psbt
+  }
+}
+
+describe('P2SH multisig signing', () => {
+  it('matches BIP32 derivations across device wallets and detects P2SH change', () => {
+    const { walletA, walletB, psbt } = makeMultisigPsbtFixture()
+    const base64 = serializePsbtBase64(psbt)
+
+    const summary = analyzePsbtForWallets(base64, [walletA.metadata, walletB.metadata])
+    expect(summary.canSign).toBe(true)
+    expect(summary.blockers).toEqual([])
+    expect(summary.inputs[0]!.multisig).toEqual({ m: 2, n: 3 })
+    expect(summary.inputs[0]!.signingPath).toBe(INPUT_PATH)
+    expect(summary.signingWalletIds).toEqual([walletA.metadata.id, walletB.metadata.id])
+    expect(summary.recipients).toHaveLength(1)
+    expect(summary.recipients[0]!.address).toBe(RECIPIENT)
+    expect(summary.changeOutputs).toHaveLength(1)
+    expect(summary.changeOutputs[0]!.valueSatoshis).toBe(39_000n)
+    expect(summary.feeSatoshis).toBe(1_000n)
+
+    // The legacy single-wallet API keeps matching a single cosigner.
+    const single = analyzePsbt(base64, walletA.metadata, walletA.secret)
+    expect(single.canSign).toBe(true)
+    expect(single.signingWalletIds).toEqual([walletA.metadata.id])
+
+    // A wallet that is not part of the multisig cannot sign the input.
+    const outsider = importWifWallet('Outsider', TEST_WIF)
+    const rejected = analyzePsbtForWallets(base64, [outsider.metadata])
+    expect(rejected.canSign).toBe(false)
+    expect(rejected.blockers.join(' ')).toMatch(/not owned by any wallet on this device/)
+  })
+
+  it('adds verifiable Schnorr partial signatures with sighash 0x41 for selected wallets', () => {
+    const { walletA, walletB, inputKeys, redeemScript, prevRaw, unsignedRaw, psbt } = makeMultisigPsbtFixture()
+    const base64 = serializePsbtBase64(psbt)
+    const { signedPsbtBase64, summary } = signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], {
+      [walletA.metadata.id]: walletA.secret,
+      [walletB.metadata.id]: walletB.secret
+    })
+    expect(summary.canSign).toBe(true)
+
+    const signed = parsePsbtBase64(signedPsbtBase64)
+    expect(binToHex(signed.inputs[0]!.entries.find((e) => e.key[0] === 0x04)!.value)).toBe(binToHex(redeemScript))
+    expect(signed.inputs[0]!.entries.filter((e) => e.key[0] === 0x06)).toHaveLength(3)
+    const partialSigs = signed.inputs[0]!.entries.filter((e) => e.key[0] === 0x02)
+    expect(partialSigs).toHaveLength(2)
+    expect(new Set(partialSigs.map((entry) => binToHex(entry.key.slice(1))))).toEqual(
+      new Set([binToHex(inputKeys[0]!.publicKey), binToHex(inputKeys[1]!.publicKey)])
+    )
+
+    const unsigned = decodeTransaction(unsignedRaw)
+    if (typeof unsigned === 'string') throw new Error(unsigned)
+    const prev = decodeTransaction(prevRaw)
+    if (typeof prev === 'string') throw new Error(prev)
+    const preimage = generateSigningSerializationBCH(
+      {
+        inputIndex: 0,
+        sourceOutputs: [prev.outputs[0]!] as never,
+        transaction: unsigned
+      } as never,
+      {
+        coveredBytecode: redeemScript,
+        signingSerializationType: Uint8Array.from([BCH_SIGHASH_ALL_FORKID])
+      }
+    )
+    if (typeof preimage === 'string') throw new Error(preimage)
+    const sighash = hash256(preimage)
+
+    for (const partialSig of partialSigs) {
+      expect(partialSig.value).toHaveLength(65)
+      expect(partialSig.value[64]).toBe(BCH_SIGHASH_ALL_FORKID)
+      const rawSignature = partialSig.value.slice(0, 64)
+      const publicKey = partialSig.key.slice(1)
+      expect(secp256k1.verifySignatureSchnorr(rawSignature, publicKey, sighash)).toBe(true)
+    }
+  })
+
+  it('signs only with the selected wallets and rejects an empty selection', () => {
+    const { walletA, walletB, inputKeys, psbt } = makeMultisigPsbtFixture()
+    const base64 = serializePsbtBase64(psbt)
+
+    const { signedPsbtBase64 } = signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], {
+      [walletA.metadata.id]: walletA.secret
+    })
+    const partialSigs = parsePsbtBase64(signedPsbtBase64).inputs[0]!.entries.filter((e) => e.key[0] === 0x02)
+    expect(partialSigs).toHaveLength(1)
+    expect(binToHex(partialSigs[0]!.key.slice(1))).toBe(binToHex(inputKeys[0]!.publicKey))
+
+    expect(() => signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], {})).toThrow(
+      /Select a wallet that can sign input #1/
+    )
+  })
+
+  it('preserves existing external partial signatures', () => {
+    const { walletA, walletB, inputKeys, psbt } = makeMultisigPsbtFixture()
+    const externalSignature = new Uint8Array(65).fill(0x42)
+    externalSignature[64] = BCH_SIGHASH_ALL_FORKID
+    psbt.inputs[0]!.entries.push(entry(0x02, inputKeys[2]!.publicKey, externalSignature))
+    const base64 = serializePsbtBase64(psbt)
+
+    const { signedPsbtBase64 } = signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], {
+      [walletA.metadata.id]: walletA.secret,
+      [walletB.metadata.id]: walletB.secret
+    })
+    const partialSigs = parsePsbtBase64(signedPsbtBase64).inputs[0]!.entries.filter((e) => e.key[0] === 0x02)
+    expect(partialSigs).toHaveLength(3)
+    const external = partialSigs.find((entry) => binToHex(entry.key.slice(1)) === binToHex(inputKeys[2]!.publicKey))
+    expect(external?.value).toEqual(externalSignature)
+  })
+
+  it('blocks tampered redeem scripts and unsupported sighash types', () => {
+    const { walletA, walletB, changeRedeemScript, psbt } = makeMultisigPsbtFixture()
+    const wallets = [walletA.metadata, walletB.metadata]
+
+    const tampered: RawPsbt = {
+      ...psbt,
+      inputs: [
+        map(
+          psbt.inputs[0]!.entries.map((item) =>
+            item.key[0] === 0x04 ? { key: item.key, value: changeRedeemScript } : item
+          )
+        )
+      ]
+    }
+    const tamperedSummary = analyzePsbtForWallets(serializePsbtBase64(tampered), wallets)
+    expect(tamperedSummary.canSign).toBe(false)
+    expect(tamperedSummary.blockers).toContain('Input #1 redeem script does not match its locking script')
+    expect(() =>
+      signPsbtForWallets(serializePsbtBase64(tampered), wallets, { [walletA.metadata.id]: walletA.secret })
+    ).toThrow(/redeem script does not match/)
+
+    const missingRedeem: RawPsbt = {
+      ...psbt,
+      inputs: [map(psbt.inputs[0]!.entries.filter((item) => item.key[0] !== 0x04))]
+    }
+    const missingSummary = analyzePsbtForWallets(serializePsbtBase64(missingRedeem), wallets)
+    expect(missingSummary.canSign).toBe(false)
+    expect(missingSummary.blockers.join(' ')).toMatch(/P2SH output with no redeem script/)
+
+    const wrongSighash: RawPsbt = {
+      ...psbt,
+      inputs: [
+        map(
+          psbt.inputs[0]!.entries.map((item) =>
+            item.key[0] === 0x03 ? { key: item.key, value: u32(BCH_SIGHASH_ALL_UTXOS_FORKID) } : item
+          )
+        )
+      ]
+    }
+    const sighashSummary = analyzePsbtForWallets(serializePsbtBase64(wrongSighash), wallets)
+    expect(sighashSummary.canSign).toBe(false)
+    expect(sighashSummary.blockers.join(' ')).toMatch(/unsupported sighash type/)
+  })
+
+  it('imports and signs a padded paytaca-app multisig PSBT over bc-ur', () => {
+    const { walletA, walletB, psbt } = makeMultisigPsbtFixture()
+    const padded = insertPaytacaInputPadding(serializePsbtBase64(psbt), 1)
+    expect(parsePsbtBase64(padded).inputSectionPadding).toBe(true)
+
+    const encoder = createPsbtUrEncoder(padded, 70)
+    const collector = new PsbtUrCollector()
+    let completed = false
+    let frames = 0
+    while (!completed && frames < 5000) {
+      const result = collector.receive(encoder.nextPart())
+      frames++
+      expect(result.error).toBeUndefined()
+      completed = result.complete
+    }
+    expect(completed).toBe(true)
+    expect(collector.resultPsbtBase64()).toBe(padded)
+
+    const summary = analyzePsbtForWallets(collector.resultPsbtBase64(), [walletA.metadata, walletB.metadata])
+    expect(summary.canSign).toBe(true)
+    const { signedPsbtBase64 } = signPsbtForWallets(collector.resultPsbtBase64(), [walletA.metadata, walletB.metadata], {
+      [walletA.metadata.id]: walletA.secret,
+      [walletB.metadata.id]: walletB.secret
+    })
+    const signed = parsePsbtBase64(signedPsbtBase64)
+    expect(signed.inputSectionPadding).toBe(true)
+    expect(signed.inputs[0]!.entries.filter((e) => e.key[0] === 0x02)).toHaveLength(2)
+  })
+
+  it('signs a paytaca-app round-tripped PSBT with empty final scriptSig and no output redeem script', () => {
+    const { walletA, walletB, psbt } = makeMultisigPsbtFixture()
+    const purposeKey = concat(
+      Uint8Array.from([0xfc, 7]),
+      new TextEncoder().encode('paytaca'),
+      Uint8Array.from([2]),
+      new TextEncoder().encode('purpose')
+    )
+    const roundTripped: RawPsbt = {
+      ...psbt,
+      inputs: [map([...psbt.inputs[0]!.entries, entry(0x07, new Uint8Array(), new Uint8Array())])],
+      outputs: [
+        psbt.outputs[0]!,
+        map([
+          ...psbt.outputs[1]!.entries.filter((item) => item.key[0] !== 0x00),
+          { key: purposeKey, value: new TextEncoder().encode('sats-self-internal') }
+        ])
+      ]
+    }
+    const base64 = serializePsbtBase64(roundTripped)
+
+    const summary = analyzePsbtForWallets(base64, [walletA.metadata, walletB.metadata])
+    expect(summary.canSign).toBe(true)
+    expect(summary.blockers).toEqual([])
+    expect(summary.warnings).toEqual([])
+    expect(summary.recipients).toHaveLength(2)
+    expect(summary.changeOutputs).toHaveLength(0)
+    const taggedOutput = summary.recipients.find((output) => output.index === 1)
+    expect(taggedOutput).toBeDefined()
+    expect(taggedOutput!.isChange).toBe(false)
+    expect(taggedOutput!.unverifiedChange).toBe(true)
+    expect(taggedOutput!.address).toBeTruthy()
+    expect(taggedOutput!.derivationPaths).toHaveLength(3)
+    expect(taggedOutput!.purpose).toBe('sats-self-internal')
+
+    const { signedPsbtBase64 } = signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], {
+      [walletA.metadata.id]: walletA.secret,
+      [walletB.metadata.id]: walletB.secret
+    })
+    const signed = parsePsbtBase64(signedPsbtBase64)
+    expect(signed.inputs[0]!.entries.some((item) => item.key[0] === 0x07)).toBe(false)
+    expect(signed.inputs[0]!.entries.filter((item) => item.key[0] === 0x02)).toHaveLength(2)
+  })
+
+  it('warns on an untagged P2SH output with derivations but no redeem script', () => {
+    const { walletA, walletB, psbt } = makeMultisigPsbtFixture()
+    const roundTripped: RawPsbt = {
+      ...psbt,
+      outputs: [
+        psbt.outputs[0]!,
+        map(psbt.outputs[1]!.entries.filter((item) => item.key[0] !== 0x00))
+      ]
+    }
+
+    const summary = analyzePsbtForWallets(serializePsbtBase64(roundTripped), [walletA.metadata, walletB.metadata])
+    expect(summary.canSign).toBe(true)
+    expect(summary.changeOutputs).toHaveLength(0)
+    expect(summary.recipients[1]!.unverifiedChange).toBeUndefined()
+    expect(summary.warnings.join(' ')).toMatch(
+      /Output #2 has BIP32 derivations without a matching redeem script/
+    )
+  })
+
+  it('still blocks inputs with a non-empty final scriptSig', () => {
+    const { walletA, walletB, psbt } = makeMultisigPsbtFixture()
+    const finalized: RawPsbt = {
+      ...psbt,
+      inputs: [
+        map([...psbt.inputs[0]!.entries, entry(0x07, new Uint8Array(), Uint8Array.from([0x51]))])
+      ]
+    }
+    const base64 = serializePsbtBase64(finalized)
+    const summary = analyzePsbtForWallets(base64, [walletA.metadata, walletB.metadata])
+    expect(summary.canSign).toBe(false)
+    expect(summary.blockers).toContain('Input #1 is already finalized')
+    expect(() =>
+      signPsbtForWallets(base64, [walletA.metadata, walletB.metadata], { [walletA.metadata.id]: walletA.secret })
+    ).toThrow(/already finalized/)
   })
 })
 

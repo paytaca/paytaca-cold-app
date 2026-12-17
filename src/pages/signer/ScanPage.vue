@@ -92,7 +92,7 @@ import { useQuasar } from 'quasar'
 import { BrowserQRCodeReader, type IScannerControls } from '@zxing/browser'
 import { BarcodeFormat, DecodeHintType } from '@zxing/library'
 import { Haptics, NotificationType } from '@capacitor/haptics'
-import { analyzePsbt } from 'src/core/psbt'
+import { analyzePsbtForWallets } from 'src/core/psbt'
 import { PsbtUrCollector, decodeSingleUrFrame } from 'src/core/ur'
 import { isNativePlatform } from 'src/core/storage'
 import { useWalletStore } from 'src/stores/wallet'
@@ -206,10 +206,8 @@ async function openPsbt(psbtBase64: string): Promise<void> {
   error.value = ''
   notice.value = ''
   try {
-    const wallet = store.activeWallet
-    if (!wallet) throw new Error('No active wallet is available')
-    const secret = store.getActiveSecret()
-    const summary = analyzePsbt(psbtBase64, wallet, secret)
+    if (!store.wallets.length) throw new Error('No wallets are available on this device')
+    const summary = analyzePsbtForWallets(psbtBase64, store.wallets)
     store.setPendingPsbt(psbtBase64, summary)
     successHaptic()
     await router.push('/review')

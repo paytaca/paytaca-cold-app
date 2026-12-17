@@ -15,8 +15,10 @@ import {
   base64ToBin,
   binToBase64,
   binToHex,
+  decodeHdPublicKey,
   decodeTransaction,
   deriveHdPath,
+  deriveHdPathRelative,
   deriveHdPublicNode,
   encodeLockingBytecodeP2pkh,
   generateSigningSerializationBCH,
@@ -31,6 +33,7 @@ import { deriveRootNode, normalizeFullPath, type WalletMetadata, type WalletSecr
 
 export const PSBT_MAGIC = new Uint8Array([0x70, 0x73, 0x62, 0x74, 0xff])
 export const BCH_SIGHASH_ALL_UTXOS_FORKID = 0x61
+export const BCH_SIGHASH_ALL_FORKID = 0x41
 
 const GLOBAL_UNSIGNED_TX = 0x00
 const GLOBAL_INPUT_COUNT = 0x04
@@ -41,11 +44,14 @@ const GLOBAL_PROPRIETARY = 0xfc
 const IN_NON_WITNESS_UTXO = 0x00
 const IN_PARTIAL_SIG = 0x02
 const IN_SIGHASH_TYPE = 0x03
+const IN_REDEEM_SCRIPT = 0x04
 const IN_BIP32_DERIVATION = 0x06
 const IN_FINAL_SCRIPTSIG = 0x07
 
+const OUT_REDEEM_SCRIPT = 0x00
 const OUT_BIP32_DERIVATION = 0x02
 const OUT_CASHTOKEN = 0x36
+const OUT_PROPRIETARY = 0xfc
 
 const HIGH_FEE_ABSOLUTE = 5_000_000n // 0.05 BCH
 
@@ -88,7 +94,9 @@ export interface PsbtOutputSummary {
   lockingBytecode: string;
   valueSatoshis: bigint;
   token?: TokenSummary;
+  purpose?: string;
   isChange: boolean;
+  unverifiedChange?: boolean;
   derivationPaths: string[];
 }
 
@@ -103,6 +111,7 @@ export interface PsbtInputSummary {
   signingPath: string | null;
   owned: boolean;
   signable: boolean;
+  multisig?: { m: number; n: number };
   reason?: string;
 }
 
@@ -112,6 +121,7 @@ export interface PsbtSummary {
   locktime: number;
   origin?: string;
   purpose?: string;
+  metadata: Record<string, string>;
   inputs: PsbtInputSummary[];
   outputs: PsbtOutputSummary[];
   recipients: PsbtOutputSummary[];
@@ -120,6 +130,8 @@ export interface PsbtSummary {
   totalOutputSatoshis: bigint;
   feeSatoshis: bigint | null;
   canSign: boolean;
+  /** Device wallets that can sign at least one input of this transaction. */
+  signingWalletIds: string[];
   blockers: string[];
   warnings: string[];
 }
@@ -449,10 +461,6 @@ function parseDerivationEntry(entry: PsbtEntry): ParsedDerivation {
   }
 }
 
-function isUnderAccount(path: string): boolean {
-  return path.startsWith("m/44'/145'/0'/")
-}
-
 function deriveChild(root: HdPrivateNodeValid, path: string): { privateKey: Uint8Array; publicKey: Uint8Array } | null {
   try {
     const node = deriveHdPath(root, normalizeFullPath(path))
@@ -464,6 +472,89 @@ function deriveChild(root: HdPrivateNodeValid, path: string): { privateKey: Uint
   } catch {
     return null
   }
+}
+
+/**
+ * Relative address path (e.g. `0/0`) when `fullPath` sits under the wallet's
+ * account derivation path and contains no hardened segment.
+ */
+function relativeAddressPath(wallet: WalletMetadata, fullPath: string): string | null {
+  const base = wallet.derivationPath.endsWith('/') ? wallet.derivationPath : `${wallet.derivationPath}/`
+  if (!fullPath.startsWith(base)) return null
+  const relative = fullPath.slice(base.length)
+  if (!relative) return null
+  if (relative.split('/').some((part) => part.endsWith("'"))) return null
+  return relative
+}
+
+function derivePublicKeyAtPath(wallet: WalletMetadata, fullPath: string): Uint8Array | null {
+  const relative = relativeAddressPath(wallet, fullPath)
+  if (!relative) return null
+  try {
+    const decoded = decodeHdPublicKey(wallet.xpub)
+    if (typeof decoded === 'string') return null
+    const node = deriveHdPathRelative(decoded.node, relative)
+    if (typeof node === 'string') return null
+    return node.publicKey
+  } catch {
+    return null
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* P2SH / multisig helpers                                                    */
+/* -------------------------------------------------------------------------- */
+
+export interface ParsedMultisigRedeemScript {
+  m: number;
+  n: number;
+  publicKeys: Uint8Array[];
+}
+
+function p2sh20Hash(lockingBytecode: Uint8Array): Uint8Array | null {
+  if (
+    lockingBytecode.length === 23 &&
+    lockingBytecode[0] === 0xa9 &&
+    lockingBytecode[1] === 0x14 &&
+    lockingBytecode[22] === 0x87
+  ) {
+    return lockingBytecode.slice(2, 22)
+  }
+  return null
+}
+
+/**
+ * Parse paytaca-app's standard M-of-N redeem script:
+ * `OP_m <33-byte pubkey>... OP_n OP_CHECKMULTISIG`.
+ */
+export function parseMultisigRedeemScript(script: Uint8Array): ParsedMultisigRedeemScript | null {
+  if (script.length < 4) return null
+  const first = script[0]!
+  if (first < 0x51 || first > 0x60) return null
+  const m = first - 0x50
+  const publicKeys: Uint8Array[] = []
+  let cursor = 1
+  while (cursor < script.length) {
+    const opcode = script[cursor]!
+    if (opcode !== 0x21) break
+    if (cursor + 34 > script.length) return null
+    const pubkey = script.slice(cursor + 1, cursor + 34)
+    if (pubkey[0] !== 0x02 && pubkey[0] !== 0x03) return null
+    publicKeys.push(pubkey)
+    cursor += 34
+  }
+  if (publicKeys.length === 0 || cursor + 2 !== script.length) return null
+  const nOpcode = script[cursor]!
+  if (nOpcode < 0x51 || nOpcode > 0x60) return null
+  const n = nOpcode - 0x50
+  if (script[cursor + 1] !== 0xae) return null
+  if (n !== publicKeys.length) return null
+  if (m < 1 || m > n || n > 16) return null
+  return { m, n, publicKeys }
+}
+
+function includesPublicKey(publicKeys: Uint8Array[], target: Uint8Array): boolean {
+  return publicKeys.some((publicKey) => bytesEqual(publicKey, target))
 }
 
 /* -------------------------------------------------------------------------- */
@@ -507,37 +598,105 @@ function tokenSummary(output: DecodedTxOutputLike): TokenSummary | undefined {
 
 const textDecoder = new TextDecoder('utf-8', { fatal: false })
 
-function parsePaytacaMetadata(global: PsbtMap): { origin?: string; purpose?: string } {
-  const result: { origin?: string; purpose?: string } = {}
-  for (const entry of mapFindAll(global, GLOBAL_PROPRIETARY)) {
+interface PaytacaProprietaryField {
+  identifier: string;
+  subtype: number;
+  subKeyData: string;
+  value: string;
+  rawValue: Uint8Array;
+}
+
+const PAYTACA_METADATA_SUBTYPES: Record<number, string> = {
+  0: 'walletHash',
+  1: 'origin',
+  2: 'purpose',
+  3: 'network',
+  4: 'creator'
+}
+
+function parsePaytacaProprietaryFields(
+  map: PsbtMap,
+  type: number,
+  identifiers: string[] = ['paytaca']
+): PaytacaProprietaryField[] {
+  const fields: PaytacaProprietaryField[] = []
+  for (const entry of mapFindAll(map, type)) {
     try {
       const data = keyData(entry)
       const idLen = readCompactSize(data, 0)
       const idBytes = data.slice(idLen.next, idLen.next + idLen.value)
-      if (textDecoder.decode(idBytes) !== 'paytaca') continue
+      const identifier = textDecoder.decode(idBytes)
+      if (!identifiers.includes(identifier)) continue
       const subtype = readCompactSize(data, idLen.next + idLen.value)
+      const subKeyData = textDecoder.decode(data.slice(subtype.next))
       const value = textDecoder.decode(entry.value).replace(/\0/g, '').trim()
-      if (!value) continue
-      if (subtype.value === 1) result.origin = value
-      if (subtype.value === 2) result.purpose = value
+      if (!value && subKeyData !== 'walletHash') continue
+      fields.push({
+        identifier,
+        subtype: subtype.value,
+        subKeyData,
+        value,
+        rawValue: entry.value
+      })
     } catch {
       // Unknown proprietary field: ignore, but preserve it untouched.
     }
   }
+  return fields
+}
+
+function parsePaytacaMetadata(global: PsbtMap): {
+  origin?: string;
+  purpose?: string;
+  metadata: Record<string, string>;
+} {
+  const result: { origin?: string; purpose?: string; metadata: Record<string, string> } = { metadata: {} }
+  for (const identifier of ['paytaca', 'metadata']) {
+    for (const field of parsePaytacaProprietaryFields(global, GLOBAL_PROPRIETARY, [identifier])) {
+      const key = field.subKeyData || PAYTACA_METADATA_SUBTYPES[field.subtype] || `field-${field.subtype}`
+      const value = key === 'walletHash' ? binToHex(field.rawValue) : field.value
+      if (!value) continue
+      if (key === 'origin' && result.origin === undefined) result.origin = value
+      if (key === 'purpose' && result.purpose === undefined) result.purpose = value
+      if (key !== 'purpose' && result.metadata[key] === undefined) result.metadata[key] = value
+    }
+  }
   return result
+}
+
+function parsePaytacaOutputPurpose(output: PsbtMap): string | undefined {
+  const field = parsePaytacaProprietaryFields(output, OUT_PROPRIETARY).find(
+    (item) => item.subtype === 2 && item.subKeyData === 'purpose'
+  )
+  return field?.value
+}
+
+function isPaytacaChangePurpose(purpose: string | undefined): boolean {
+  return Boolean(purpose && purpose.toLowerCase().endsWith('-self-internal'))
 }
 
 /* -------------------------------------------------------------------------- */
 /* Inspection                                                                 */
 /* -------------------------------------------------------------------------- */
 
+interface SigningCandidate {
+  walletId: string;
+  walletName: string;
+  fingerprint: string;
+  path: string;
+  publicKey: Uint8Array;
+}
+
 interface ResolvedInput {
   txid: string;
   vout: number;
   sourceOutput: DecodedTxOutputLike;
   signingPath: string | null;
-  privateKey: Uint8Array | null;
-  publicKey: Uint8Array | null;
+  candidates: SigningCandidate[];
+  coveredBytecode: Uint8Array;
+  sighashType: number;
+  signingAlgorithm: 'ecdsa' | 'schnorr';
+  multisig?: { m: number; n: number };
   signable: boolean;
   reason?: string;
 }
@@ -549,12 +708,35 @@ interface Inspection {
   resolvedInputs: ResolvedInput[];
 }
 
-function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecret): Inspection {
+function inspect(psbtBase64: string, wallets: WalletMetadata[]): Inspection {
   const parsed = parsePsbtBase64(psbtBase64)
   const tx = decodePsbtTx(parsed.global)
-  const root = deriveRootNode(secret)
   const blockers: string[] = []
   const warnings: string[] = []
+
+  const derivationMatchesWallet = (wallet: WalletMetadata, derivation: ParsedDerivation): boolean => {
+    if (derivation.fingerprint.toLowerCase() !== wallet.fingerprint.toLowerCase()) return false
+    const publicKey = derivePublicKeyAtPath(wallet, derivation.path)
+    return publicKey !== null && bytesEqual(publicKey, derivation.pubkey)
+  }
+
+  const matchCandidates = (derivations: ParsedDerivation[]): SigningCandidate[] => {
+    const matches: SigningCandidate[] = []
+    for (const derivation of derivations) {
+      for (const wallet of wallets) {
+        if (!derivationMatchesWallet(wallet, derivation)) continue
+        if (matches.some((match) => match.walletId === wallet.id && bytesEqual(match.publicKey, derivation.pubkey))) continue
+        matches.push({
+          walletId: wallet.id,
+          walletName: wallet.name,
+          fingerprint: wallet.fingerprint,
+          path: derivation.path,
+          publicKey: derivation.pubkey
+        })
+      }
+    }
+    return matches
+  }
 
   const versionEntry = mapFind(parsed.global, GLOBAL_VERSION)
   let psbtVersion: number | null = null
@@ -580,8 +762,10 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
       vout,
       sourceOutput: { lockingBytecode: new Uint8Array(), valueSatoshis: 0n },
       signingPath: null,
-      privateKey: null,
-      publicKey: null,
+      candidates: [],
+      coveredBytecode: new Uint8Array(),
+      sighashType: BCH_SIGHASH_ALL_UTXOS_FORKID,
+      signingAlgorithm: 'ecdsa',
       signable: false,
       reason: 'Missing input data'
     }
@@ -596,7 +780,9 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
 
     if (!map) {
       fail(`Input #${index + 1} is missing its PSBT map`)
-    } else if (mapFind(map, IN_FINAL_SCRIPTSIG)) {
+    } else if ((mapFind(map, IN_FINAL_SCRIPTSIG)?.value.length ?? 0) > 0) {
+      // paytaca-app's decode/encode round-trip can emit a zero-length final
+      // scriptSig entry for unsigned inputs; only a non-empty script is final.
       fail(`Input #${index + 1} is already finalized`)
     } else {
       const prevEntry = mapFind(map, IN_NON_WITNESS_UTXO)
@@ -618,39 +804,78 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
           const info = scriptInfo(sourceOutput.lockingBytecode)
           address = info.address
           token = tokenSummary(sourceOutput)
-          if (info.scriptType !== 'p2pkh') {
-            fail(`Input #${index + 1} is not a standard P2PKH output and cannot be signed by this wallet`)
-          } else {
-            const sighashEntry = mapFind(map, IN_SIGHASH_TYPE)
-            const requiredSighash = sighashEntry && sighashEntry.value.length >= 4 ? readUint32LE(sighashEntry.value, 0) : null
+          const sighashEntry = mapFind(map, IN_SIGHASH_TYPE)
+          const requiredSighash = sighashEntry && sighashEntry.value.length >= 4 ? readUint32LE(sighashEntry.value, 0) : null
+
+          if (info.scriptType === 'p2pkh') {
             if (requiredSighash !== null && requiredSighash !== BCH_SIGHASH_ALL_UTXOS_FORKID) {
               fail(`Input #${index + 1} requests an unsupported sighash type (${requiredSighash})`)
             } else {
-              for (const derivation of inputDerivations) {
-                if (!isUnderAccount(derivation.path)) continue
-                const child = deriveChild(root, derivation.path)
-                if (!child) continue
-                if (!bytesEqual(child.publicKey, derivation.pubkey)) continue
-                const expectedScript = encodeLockingBytecodeP2pkh(hash160(child.publicKey))
-                if (!bytesEqual(expectedScript, sourceOutput.lockingBytecode)) continue
+              const candidates = matchCandidates(inputDerivations).filter((candidate) =>
+                bytesEqual(encodeLockingBytecodeP2pkh(hash160(candidate.publicKey)), sourceOutput.lockingBytecode)
+              )
+              if (candidates.length > 0) {
                 resolved = {
                   ...resolved,
-                  signingPath: derivation.path,
-                  privateKey: child.privateKey,
-                  publicKey: child.publicKey,
+                  signingPath: candidates[0]!.path,
+                  candidates,
+                  coveredBytecode: sourceOutput.lockingBytecode,
+                  sighashType: BCH_SIGHASH_ALL_UTXOS_FORKID,
+                  signingAlgorithm: 'ecdsa',
                   signable: true,
                   reason: undefined
                 }
-                break
-              }
-              if (!resolved.signable) {
+              } else {
                 fail(
                   inputDerivations.length === 0
                     ? `Input #${index + 1} has no BIP32 derivation and cannot be matched to this wallet`
-                    : `Input #${index + 1} is not owned by “${wallet.name}”`
+                    : `Input #${index + 1} is not owned by any wallet on this device`
                 )
               }
             }
+          } else if (info.scriptType === 'p2sh') {
+            const redeemEntry = mapFind(map, IN_REDEEM_SCRIPT)
+            if (!redeemEntry) {
+              fail(`Input #${index + 1} is a P2SH output with no redeem script and cannot be signed`)
+            } else {
+              const redeemScript = redeemEntry.value
+              const expectedHash = p2sh20Hash(sourceOutput.lockingBytecode)
+              if (!expectedHash || !bytesEqual(expectedHash, hash160(redeemScript))) {
+                fail(`Input #${index + 1} redeem script does not match its locking script`)
+              } else {
+                const multisig = parseMultisigRedeemScript(redeemScript)
+                if (!multisig) {
+                  fail(`Input #${index + 1} redeem script is not a supported multisig script`)
+                } else if (requiredSighash !== null && requiredSighash !== BCH_SIGHASH_ALL_FORKID) {
+                  fail(`Input #${index + 1} requests an unsupported sighash type (${requiredSighash})`)
+                } else {
+                  const candidates = matchCandidates(inputDerivations).filter((candidate) =>
+                    includesPublicKey(multisig.publicKeys, candidate.publicKey)
+                  )
+                  if (candidates.length > 0) {
+                    resolved = {
+                      ...resolved,
+                      signingPath: candidates[0]!.path,
+                      candidates,
+                      coveredBytecode: redeemScript,
+                      sighashType: BCH_SIGHASH_ALL_FORKID,
+                      signingAlgorithm: 'schnorr',
+                      multisig: { m: multisig.m, n: multisig.n },
+                      signable: true,
+                      reason: undefined
+                    }
+                  } else {
+                    fail(
+                      inputDerivations.length === 0
+                        ? `Input #${index + 1} has no BIP32 derivation and cannot be matched to this wallet`
+                        : `Input #${index + 1} is not owned by any wallet on this device`
+                    )
+                  }
+                }
+              }
+            }
+          } else {
+            fail(`Input #${index + 1} is not a standard P2PKH or P2SH multisig output and cannot be signed by this device`)
           }
         }
       }
@@ -668,6 +893,7 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
       signingPath: resolved.signingPath,
       owned: resolved.signable,
       signable: resolved.signable,
+      ...(resolved.multisig ? { multisig: resolved.multisig } : {}),
       ...(resolved.reason ? { reason: resolved.reason } : {})
     })
   })
@@ -676,21 +902,60 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
     const map = parsed.outputs[index]
     const info = scriptInfo(output.lockingBytecode)
     const derivations = map ? mapFindAll(map, OUT_BIP32_DERIVATION).map(parseDerivationEntry) : []
+    const outputPurpose = map ? parsePaytacaOutputPurpose(map) : undefined
+    const outputRedeemEntry = map ? mapFind(map, OUT_REDEEM_SCRIPT) : undefined
+    const outputRedeem = outputRedeemEntry?.value
+    const outputMultisig = outputRedeem ? parseMultisigRedeemScript(outputRedeem) : null
+    const outputP2shHash = p2sh20Hash(output.lockingBytecode)
+    const outputP2shMatchesRedeem = Boolean(
+      outputRedeem && outputP2shHash && bytesEqual(outputP2shHash, hash160(outputRedeem))
+    )
     let isChange = false
+    let unverifiedChange = false
     let hasMismatchedDerivation = false
+    let hasUnverifiableDerivation = false
     for (const derivation of derivations) {
-      if (!isUnderAccount(derivation.path)) continue
-      const child = deriveChild(root, derivation.path)
-      if (!child) continue
-      if (!bytesEqual(child.publicKey, derivation.pubkey)) continue
-      const expectedScript = encodeLockingBytecodeP2pkh(hash160(child.publicKey))
-      if (bytesEqual(expectedScript, output.lockingBytecode)) {
+      if (!wallets.some((wallet) => derivationMatchesWallet(wallet, derivation))) continue
+      let matchesScript = false
+      let verifiable = true
+      if (info.scriptType === 'p2pkh') {
+        matchesScript = bytesEqual(encodeLockingBytecodeP2pkh(hash160(derivation.pubkey)), output.lockingBytecode)
+      } else if (info.scriptType === 'p2sh') {
+        // paytaca-app's decode/encode round-trip drops PSBT_OUT_REDEEM_SCRIPT
+        // while keeping the output derivations. It tags its internal change
+        // outputs with a Paytaca proprietary purpose tag; keep those under
+        // recipients as an unverified change without warning.
+        if (!outputRedeem) {
+          if (isPaytacaChangePurpose(outputPurpose)) {
+            unverifiedChange = true
+            continue
+          }
+          verifiable = false
+        } else if (!outputP2shMatchesRedeem) {
+          // A present redeem script that does not match the output script is
+          // tampering (or corruption) and remains a blocker.
+          verifiable = true
+        } else if (outputMultisig === null) {
+          verifiable = false
+        } else {
+          matchesScript = includesPublicKey(outputMultisig.publicKeys, derivation.pubkey)
+        }
+      }
+      if (!verifiable) {
+        hasUnverifiableDerivation = true
+        continue
+      }
+      if (matchesScript) {
         isChange = true
       } else {
         // This catches corrupted/tampered output maps (including a misaligned
         // Paytaca padding byte) before they can be mistaken for change.
         hasMismatchedDerivation = true
       }
+    }
+    if (hasUnverifiableDerivation) {
+      const reason = `Output #${index + 1} has BIP32 derivations without a matching redeem script and cannot be verified as change`
+      if (!warnings.includes(reason)) warnings.push(reason)
     }
     if (hasMismatchedDerivation) {
       const reason = `Output #${index + 1} has a BIP32 derivation that does not match its locking script`
@@ -705,7 +970,9 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
       lockingBytecode: binToHex(output.lockingBytecode),
       valueSatoshis: output.valueSatoshis,
       ...(token ? { token } : {}),
+      ...(outputPurpose ? { purpose: outputPurpose } : {}),
       isChange,
+      ...(unverifiedChange ? { unverifiedChange: true } : {}),
       derivationPaths: derivations.map((d) => d.path)
     }
   })
@@ -733,6 +1000,12 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
 
   const metadata = parsePaytacaMetadata(parsed.global)
   const canSign = blockers.length === 0 && allInputsResolved && resolvedInputs.length > 0 && resolvedInputs.every((input) => input.signable)
+  const signingWalletIds: string[] = []
+  for (const input of resolvedInputs) {
+    for (const candidate of input.candidates) {
+      if (!signingWalletIds.includes(candidate.walletId)) signingWalletIds.push(candidate.walletId)
+    }
+  }
 
   return {
     parsed,
@@ -751,6 +1024,7 @@ function inspect(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecre
       totalOutputSatoshis,
       feeSatoshis,
       canSign,
+      signingWalletIds,
       blockers,
       warnings
     }
@@ -765,59 +1039,106 @@ function formatBchForWarning(satoshis: bigint): string {
   return `${negative ? '-' : ''}${whole}${fraction ? `.${fraction}` : ''}`
 }
 
-export function analyzePsbt(psbtBase64: string, wallet: WalletMetadata, secret: WalletSecret): PsbtSummary {
-  return inspect(psbtBase64, wallet, secret).summary
+export function analyzePsbt(psbtBase64: string, wallet: WalletMetadata, _secret?: WalletSecret): PsbtSummary {
+  return inspect(psbtBase64, [wallet]).summary
+}
+
+export function analyzePsbtForWallets(psbtBase64: string, wallets: WalletMetadata[]): PsbtSummary {
+  return inspect(psbtBase64, wallets).summary
 }
 
 /**
- * Add partial signatures for every input. Returns the signed PSBT in the same
- * base64 form paytaca-app expects to receive over ur:crypto-psbt.
+ * Add partial signatures for every input using the device wallets that own
+ * matching BIP32 derivations (P2PKH inputs: ECDSA + 0x61; P2SH multisig
+ * inputs: Schnorr + 0x41 over the redeem script, matching paytaca-app).
+ * Returns the signed PSBT in the same base64 form paytaca-app expects to
+ * receive over ur:crypto-psbt.
  */
-export function signPsbt(
+export function signPsbtForWallets(
   psbtBase64: string,
-  wallet: WalletMetadata,
-  secret: WalletSecret
+  wallets: WalletMetadata[],
+  secrets: Record<string, WalletSecret>
 ): { signedPsbtBase64: string; summary: PsbtSummary } {
-  const inspection = inspect(psbtBase64, wallet, secret)
+  const inspection = inspect(psbtBase64, wallets)
   if (!inspection.summary.canSign) {
-    throw new Error(inspection.summary.blockers[0] ?? 'This transaction cannot be signed by the active wallet')
+    throw new Error(inspection.summary.blockers[0] ?? 'This transaction cannot be signed by this device')
   }
 
   const { parsed, tx, resolvedInputs } = inspection
   const sourceOutputs = resolvedInputs.map((input) => input.sourceOutput)
-  const signingSerializationType = Uint8Array.from([BCH_SIGHASH_ALL_UTXOS_FORKID])
+
+  // Drop zero-length final_script_sig entries left by paytaca-app's
+  // decode/encode round-trip so the signed PSBT is unambiguous.
+  for (const inputMap of parsed.inputs) {
+    inputMap.entries = inputMap.entries.filter(
+      (entry) => !(keyType(entry) === IN_FINAL_SCRIPTSIG && entry.value.length === 0)
+    )
+  }
 
   for (let index = 0; index < resolvedInputs.length; index++) {
     const input = resolvedInputs[index]!
     const map = parsed.inputs[index]!
-    if (!input.privateKey || !input.publicKey) throw new Error(`Input #${index + 1} has no signing key`)
+    const signingSerializationType = Uint8Array.from([input.sighashType])
+    let signedInput = false
 
-    const context = {
-      inputIndex: index,
-      sourceOutputs,
-      transaction: tx
-    }
-    const preimage = generateSigningSerializationBCH(context as never, {
-      coveredBytecode: input.sourceOutput.lockingBytecode,
-      signingSerializationType
-    })
-    if (typeof preimage === 'string') throw new Error(`Unable to build signing preimage for input #${index + 1}`)
-    const sighash = hash256(preimage)
+    for (const candidate of input.candidates) {
+      const secret = secrets[candidate.walletId]
+      if (!secret) continue
+      const root = deriveRootNode(secret)
+      const child = deriveChild(root, candidate.path)
+      if (!child || !bytesEqual(child.publicKey, candidate.publicKey)) {
+        throw new Error(`Input #${index + 1} derivation does not match the selected wallet`)
+      }
 
-    const derSignature = secp256k1.signMessageHashDER(input.privateKey, sighash)
-    if (typeof derSignature === 'string') throw new Error(`Signing failed for input #${index + 1}: ${derSignature}`)
-    if (!secp256k1.verifySignatureDER(derSignature, input.publicKey, sighash)) {
-      throw new Error(`Local signature verification failed for input #${index + 1}`)
+      const context = {
+        inputIndex: index,
+        sourceOutputs,
+        transaction: tx
+      }
+      const preimage = generateSigningSerializationBCH(context as never, {
+        coveredBytecode: input.coveredBytecode,
+        signingSerializationType
+      })
+      if (typeof preimage === 'string') throw new Error(`Unable to build signing preimage for input #${index + 1}`)
+      const sighash = hash256(preimage)
+
+      let signature: Uint8Array
+      if (input.signingAlgorithm === 'schnorr') {
+        const schnorrSignature = secp256k1.signMessageHashSchnorr(child.privateKey, sighash)
+        if (typeof schnorrSignature === 'string') throw new Error(`Signing failed for input #${index + 1}: ${schnorrSignature}`)
+        if (!secp256k1.verifySignatureSchnorr(schnorrSignature, child.publicKey, sighash)) {
+          throw new Error(`Local signature verification failed for input #${index + 1}`)
+        }
+        signature = schnorrSignature
+      } else {
+        const derSignature = secp256k1.signMessageHashDER(child.privateKey, sighash)
+        if (typeof derSignature === 'string') throw new Error(`Signing failed for input #${index + 1}: ${derSignature}`)
+        if (!secp256k1.verifySignatureDER(derSignature, child.publicKey, sighash)) {
+          throw new Error(`Local signature verification failed for input #${index + 1}`)
+        }
+        signature = derSignature
+      }
+
+      const signatureWithType = concatBytes(signature, signingSerializationType)
+      mapSet(map, makeKey(IN_PARTIAL_SIG, candidate.publicKey), signatureWithType)
+      signedInput = true
     }
-    const signatureWithType = concatBytes(derSignature, signingSerializationType)
-    const partialSigKey = makeKey(IN_PARTIAL_SIG, input.publicKey)
-    mapSet(map, partialSigKey, signatureWithType)
+
+    if (!signedInput) throw new Error(`Select a wallet that can sign input #${index + 1}`)
   }
 
   return {
     signedPsbtBase64: serializePsbtBase64(parsed),
     summary: inspection.summary
   }
+}
+
+export function signPsbt(
+  psbtBase64: string,
+  wallet: WalletMetadata,
+  secret: WalletSecret
+): { signedPsbtBase64: string; summary: PsbtSummary } {
+  return signPsbtForWallets(psbtBase64, [wallet], { [wallet.id]: secret })
 }
 
 export { GLOBAL_UNSIGNED_TX, OUT_CASHTOKEN }
