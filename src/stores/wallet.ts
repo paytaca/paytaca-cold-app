@@ -5,12 +5,14 @@ import type { WalletMetadata, WalletSecret } from 'src/core/wallet'
 import {
   authenticateBiometric,
   checkBiometrics,
+  clearAllAppStorage,
   getSecureVaultKey,
   getSetting,
   isNativePlatform,
+  loadPinAttemptState,
   loadVaultFile,
   removeSecureVaultKey,
-  removeVaultFile,
+  savePinAttemptState,
   saveVaultFile,
   setSecureVaultKey,
   setSetting
@@ -18,6 +20,12 @@ import {
 import {
   createVault,
   decryptVaultWithKey,
+  normalizePinAttemptState,
+  PIN_MAX_ATTEMPTS,
+  pinLockoutRemainingMs,
+  reconcilePinAttemptState,
+  recordFailedPinAttempt,
+  resetPinAttemptState,
   rewrapVaultPin,
   sealVaultSecret,
   unsealVaultSecret,
@@ -25,6 +33,7 @@ import {
   updateVaultData,
   type EncryptedBlob,
   type OpenedVault,
+  type PinAttemptState,
   type StoredVault,
   type VaultPayload
 } from 'src/core/vault'
@@ -37,6 +46,29 @@ export interface PendingSetup {
   secret: WalletSecret;
 }
 
+export type PinFailureReason = 'invalid_pin' | 'locked_out' | 'vault_wiped'
+
+export class PinAttemptError extends Error {
+  readonly reason: PinFailureReason
+  readonly failedAttempts: number
+  readonly remainingAttempts: number
+  readonly lockoutRemainingMs: number
+
+  constructor(
+    reason: PinFailureReason,
+    failedAttempts: number,
+    remainingAttempts: number,
+    lockoutRemainingMs: number
+  ) {
+    super(reason)
+    this.name = 'PinAttemptError'
+    this.reason = reason
+    this.failedAttempts = failedAttempts
+    this.remainingAttempts = remainingAttempts
+    this.lockoutRemainingMs = lockoutRemainingMs
+  }
+}
+
 interface SessionState {
   pendingSetup: PendingSetup | null;
   pendingPsbtBase64: string;
@@ -46,8 +78,16 @@ interface SessionState {
   signedSummary: PsbtSummary | null;
 }
 
-const MAX_PIN_ATTEMPTS = 5
-const PIN_LOCK_MS = 30_000
+function emptySession(): SessionState {
+  return {
+    pendingSetup: null,
+    pendingPsbtBase64: '',
+    pendingSummary: null,
+    selectedSigningWalletIds: [],
+    signedPsbtBase64: '',
+    signedSummary: null
+  }
+}
 
 function systemPrefersDark(): boolean {
   try {
@@ -72,39 +112,89 @@ export const useWalletStore = defineStore('wallet', () => {
   const biometricEnabled = ref(false)
   const biometricAvailable = ref(false)
   const biometricLabel = ref('Biometrics')
-  const failedPinAttempts = ref(0)
-  const pinLockUntil = ref(0)
+  const failedAttempts = ref(0)
+  const lockoutUntil = ref(0)
+  const clockNow = ref(Date.now())
+  let lastObservedWallTime = 0
   const busy = ref(false)
 
-  const session = ref<SessionState>({
-    pendingSetup: null,
-    pendingPsbtBase64: '',
-    pendingSummary: null,
-    selectedSigningWalletIds: [],
-    signedPsbtBase64: '',
-    signedSummary: null
-  })
+  const session = ref<SessionState>(emptySession())
 
   const activeWallet = computed(() => wallets.value.find((wallet) => wallet.id === activeWalletId.value) ?? null)
   const effectiveTheme = computed<'light' | 'dark'>(() => {
     if (themeMode.value === 'system') return systemPrefersDark() ? 'dark' : 'light'
     return themeMode.value
   })
-  const pinLockedForMs = computed(() => Math.max(0, pinLockUntil.value - Date.now()))
+  const remainingAttempts = computed(() => Math.max(0, PIN_MAX_ATTEMPTS - failedAttempts.value))
+  const lockoutRemainingMs = computed(() => Math.max(0, lockoutUntil.value - clockNow.value))
+  const isLockedOut = computed(() => lockoutRemainingMs.value > 0)
+  const failedPinAttempts = failedAttempts
+  const pinLockUntil = lockoutUntil
+  const pinLockedForMs = lockoutRemainingMs
+
+  let lockoutTicker: ReturnType<typeof setInterval> | null = null
 
   function applyTheme(): void {
     Dark.set(effectiveTheme.value === 'dark')
   }
 
+  function stopLockoutTicker(): void {
+    if (!lockoutTicker) return
+    clearInterval(lockoutTicker)
+    lockoutTicker = null
+  }
+
+  function startLockoutTicker(): void {
+    clockNow.value = Date.now()
+    if (lockoutTicker) return
+    lockoutTicker = setInterval(() => {
+      clockNow.value = Date.now()
+      if (lockoutUntil.value <= clockNow.value) stopLockoutTicker()
+    }, 1000)
+  }
+
+  function currentAttemptState(): PinAttemptState {
+    return {
+      failedAttempts: failedAttempts.value,
+      lockoutUntil: lockoutUntil.value,
+      lastObservedWallTime
+    }
+  }
+
+  function syncAttemptState(state: PinAttemptState): void {
+    failedAttempts.value = state.failedAttempts
+    lockoutUntil.value = state.lockoutUntil
+    lastObservedWallTime = state.lastObservedWallTime
+    clockNow.value = Date.now()
+    if (state.lockoutUntil > clockNow.value) startLockoutTicker()
+    else stopLockoutTicker()
+  }
+
   async function initialize(): Promise<void> {
     if (ready.value) return
-    const [file, storedTheme, storedActive, storedBiometric, bio] = await Promise.all([
+    const now = Date.now()
+    const [file, storedTheme, storedActive, storedBiometric, bio, storedAttempts] = await Promise.all([
       loadVaultFile(),
       getSetting('theme'),
       getSetting('active-wallet'),
       getSetting('biometric-enabled'),
-      checkBiometrics()
+      checkBiometrics(),
+      loadPinAttemptState()
     ])
+    const normalized = normalizePinAttemptState(storedAttempts, now)
+    const reconciled = reconcilePinAttemptState(normalized, now)
+    const attemptsChanged =
+      !storedAttempts ||
+      storedAttempts.failedAttempts !== reconciled.failedAttempts ||
+      storedAttempts.lockoutUntil !== reconciled.lockoutUntil ||
+      storedAttempts.lastObservedWallTime !== reconciled.lastObservedWallTime
+    if (attemptsChanged) await savePinAttemptState(reconciled)
+    syncAttemptState(reconciled)
+    if (reconciled.failedAttempts >= PIN_MAX_ATTEMPTS) {
+      await wipeAll()
+      ready.value = true
+      return
+    }
     vaultFile.value = file
     hasVault.value = Boolean(file)
     locked.value = Boolean(file)
@@ -130,8 +220,6 @@ export const useWalletStore = defineStore('wallet', () => {
     const wanted = storedActive ?? activeWalletId.value
     activeWalletId.value = opened.wallets.some((wallet) => wallet.id === wanted) ? wanted : opened.wallets[0]?.id ?? ''
     locked.value = false
-    failedPinAttempts.value = 0
-    pinLockUntil.value = 0
     if (opened.migrated) await saveVaultFile(opened.file)
   }
 
@@ -170,6 +258,9 @@ export const useWalletStore = defineStore('wallet', () => {
     hasVault.value = true
     await hydrate(decryptVaultWithKey(file, key), pending.metadata.id)
     session.value.pendingSetup = null
+    const resetAttempts = resetPinAttemptState()
+    await savePinAttemptState(resetAttempts)
+    syncAttemptState(resetAttempts)
     await setSetting('active-wallet', pending.metadata.id)
     await setSetting('theme', themeMode.value)
     biometricEnabled.value = enableBiometrics && biometricAvailable.value
@@ -187,23 +278,58 @@ export const useWalletStore = defineStore('wallet', () => {
     }
   }
 
-  async function unlockWithPin(pin: string): Promise<void> {
-    if (!vaultFile.value) throw new Error('No vault exists on this device')
-    if (Date.now() < pinLockUntil.value) {
-      const seconds = Math.ceil((pinLockUntil.value - Date.now()) / 1000)
-      throw new Error(`Too many attempts. Try again in ${seconds}s.`)
+  async function checkPinAttemptAllowed(now = Date.now()): Promise<PinAttemptState> {
+    const normalized = normalizePinAttemptState(currentAttemptState(), now)
+    const state = reconcilePinAttemptState(normalized, now)
+    await savePinAttemptState(state)
+    syncAttemptState(state)
+    if (state.failedAttempts >= PIN_MAX_ATTEMPTS) {
+      await wipeAll()
+      throw new PinAttemptError('vault_wiped', PIN_MAX_ATTEMPTS, 0, 0)
     }
+    const lockoutRemaining = Math.max(0, state.lockoutUntil - now)
+    if (lockoutRemaining > 0) {
+      throw new PinAttemptError(
+        'locked_out',
+        state.failedAttempts,
+        Math.max(0, PIN_MAX_ATTEMPTS - state.failedAttempts),
+        lockoutRemaining
+      )
+    }
+    return state
+  }
+
+  async function verifyPinAgainstVault(pin: string): Promise<OpenedVault> {
+    if (!vaultFile.value) throw new Error('No vault exists on this device')
+    const state = await checkPinAttemptAllowed()
     let opened: OpenedVault
     try {
       opened = await unlockVaultWithPin(vaultFile.value, pin)
-    } catch (error) {
-      failedPinAttempts.value++
-      if (failedPinAttempts.value >= MAX_PIN_ATTEMPTS) {
-        pinLockUntil.value = Date.now() + PIN_LOCK_MS
-        failedPinAttempts.value = 0
+    } catch {
+      const now = Date.now()
+      const next = recordFailedPinAttempt(state, now)
+      await savePinAttemptState(next)
+      syncAttemptState(next)
+      if (next.failedAttempts >= PIN_MAX_ATTEMPTS) {
+        await wipeAll()
+        throw new PinAttemptError('vault_wiped', PIN_MAX_ATTEMPTS, 0, 0)
       }
-      throw error
+      throw new PinAttemptError(
+        'invalid_pin',
+        next.failedAttempts,
+        Math.max(0, PIN_MAX_ATTEMPTS - next.failedAttempts),
+        pinLockoutRemainingMs(next, now)
+      )
     }
+    const reset = resetPinAttemptState()
+    await savePinAttemptState(reset)
+    syncAttemptState(reset)
+    return opened
+  }
+
+  async function unlockWithPin(pin: string): Promise<void> {
+    if (!vaultFile.value) throw new Error('No vault exists on this device')
+    const opened = await verifyPinAgainstVault(pin)
     await hydrate(opened)
     const storedActive = await getSetting('active-wallet')
     if (storedActive && opened.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
@@ -213,10 +339,11 @@ export const useWalletStore = defineStore('wallet', () => {
   async function verifyPin(pin: string): Promise<boolean> {
     if (!vaultFile.value) return false
     try {
-      await unlockVaultWithPin(vaultFile.value, pin)
+      await verifyPinAgainstVault(pin)
       return true
-    } catch {
-      return false
+    } catch (error) {
+      if (error instanceof PinAttemptError && error.reason === 'invalid_pin') return false
+      throw error
     }
   }
 
@@ -237,14 +364,7 @@ export const useWalletStore = defineStore('wallet', () => {
     vaultKey = null
     wallets.value = []
     sealedSecrets.value = {}
-    session.value = {
-      pendingSetup: null,
-      pendingPsbtBase64: '',
-      pendingSummary: null,
-      selectedSigningWalletIds: [],
-      signedPsbtBase64: '',
-      signedSummary: null
-    }
+    session.value = emptySession()
   }
 
   async function addWallet(metadata: WalletMetadata, secret: WalletSecret): Promise<void> {
@@ -275,14 +395,7 @@ export const useWalletStore = defineStore('wallet', () => {
     requireUnlocked()
     if (!wallets.value.some((wallet) => wallet.id === id)) throw new Error('Wallet not found')
     activeWalletId.value = id
-    session.value = {
-      pendingSetup: null,
-      pendingPsbtBase64: '',
-      pendingSummary: null,
-      selectedSigningWalletIds: [],
-      signedPsbtBase64: '',
-      signedSummary: null
-    }
+    session.value = emptySession()
     await setSetting('active-wallet', id)
   }
 
@@ -290,9 +403,12 @@ export const useWalletStore = defineStore('wallet', () => {
     const key = requireUnlocked()
     if (!vaultFile.value) throw new Error('No vault exists')
     try {
-      await unlockVaultWithPin(vaultFile.value, currentPin)
-    } catch {
-      throw new Error('Current PIN is incorrect')
+      await verifyPinAgainstVault(currentPin)
+    } catch (error) {
+      if (error instanceof PinAttemptError && error.reason === 'invalid_pin') {
+        throw new Error('Current PIN is incorrect')
+      }
+      throw error
     }
     const nextFile = await rewrapVaultPin(vaultFile.value, key, newPin)
     vaultFile.value = nextFile
@@ -320,9 +436,8 @@ export const useWalletStore = defineStore('wallet', () => {
   }
 
   async function wipeAll(): Promise<void> {
-    await removeVaultFile()
-    await setSetting('active-wallet', '')
-    await setSetting('biometric-enabled', 'false')
+    stopLockoutTicker()
+    await clearAllAppStorage()
     vaultFile.value = null
     hasVault.value = false
     vaultKey = null
@@ -331,14 +446,13 @@ export const useWalletStore = defineStore('wallet', () => {
     activeWalletId.value = ''
     locked.value = true
     biometricEnabled.value = false
-    session.value = {
-      pendingSetup: null,
-      pendingPsbtBase64: '',
-      pendingSummary: null,
-      selectedSigningWalletIds: [],
-      signedPsbtBase64: '',
-      signedSummary: null
-    }
+    themeMode.value = 'dark'
+    applyTheme()
+    failedAttempts.value = 0
+    lockoutUntil.value = 0
+    lastObservedWallTime = Date.now()
+    clockNow.value = lastObservedWallTime
+    session.value = emptySession()
   }
 
   function setPendingSetup(setup: PendingSetup | null): void {
@@ -398,6 +512,10 @@ export const useWalletStore = defineStore('wallet', () => {
     biometricEnabled,
     biometricAvailable,
     biometricLabel,
+    failedAttempts,
+    remainingAttempts,
+    lockoutRemainingMs,
+    isLockedOut,
     failedPinAttempts,
     pinLockUntil,
     pinLockedForMs,
