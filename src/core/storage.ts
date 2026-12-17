@@ -6,10 +6,12 @@ import { Capacitor } from '@capacitor/core'
 import { Preferences } from '@capacitor/preferences'
 import { BiometricAuth } from '@aparajita/capacitor-biometric-auth'
 import { SecureStoragePlugin } from 'capacitor-secure-storage-plugin'
-import type { StoredVault } from './vault'
+import type { PinAttemptState, StoredVault } from './vault'
 
 const VAULT_KEY = 'paytaca-cold.vault'
+const PIN_ATTEMPT_KEY = 'paytaca-cold.pin-attempt'
 const SETTINGS_PREFIX = 'paytaca-cold.setting.'
+const SETTING_KEYS = ['theme', 'active-wallet', 'biometric-enabled'] as const
 const SECURE_VAULT_KEY = 'paytaca-cold.vault-key'
 
 export function isNativePlatform(): boolean {
@@ -71,6 +73,58 @@ export async function saveVaultFile(file: StoredVault): Promise<void> {
 export async function removeVaultFile(): Promise<void> {
   await prefRemove(VAULT_KEY)
   await removeSecureVaultKey()
+}
+
+export async function loadPinAttemptState(): Promise<PinAttemptState | null> {
+  const raw = await prefGet(PIN_ATTEMPT_KEY)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as Partial<PinAttemptState> | null
+    if (!parsed || typeof parsed !== 'object') return null
+    return {
+      failedAttempts: typeof parsed.failedAttempts === 'number' ? parsed.failedAttempts : 0,
+      lockoutUntil: typeof parsed.lockoutUntil === 'number' ? parsed.lockoutUntil : 0,
+      lastObservedWallTime:
+        typeof parsed.lastObservedWallTime === 'number' ? parsed.lastObservedWallTime : 0
+    }
+  } catch {
+    return null
+  }
+}
+
+export async function savePinAttemptState(state: PinAttemptState): Promise<void> {
+  await prefSet(PIN_ATTEMPT_KEY, JSON.stringify(state))
+}
+
+export async function removePinAttemptState(): Promise<void> {
+  await prefRemove(PIN_ATTEMPT_KEY)
+}
+
+function clearBrowserAppStorage(): void {
+  try {
+    const storage = globalThis.localStorage
+    if (!storage) return
+    const keys: string[] = []
+    for (let index = 0; index < storage.length; index++) {
+      const key = storage.key(index)
+      if (key?.startsWith('paytaca-cold.')) keys.push(key)
+    }
+    for (const key of keys) storage.removeItem(key)
+  } catch {
+    // ignore
+  }
+}
+
+export async function clearAllAppStorage(): Promise<void> {
+  await removeVaultFile()
+  await removePinAttemptState()
+  await Promise.all(SETTING_KEYS.map((key) => prefRemove(`${SETTINGS_PREFIX}${key}`)))
+  try {
+    await Preferences.clear()
+  } catch {
+    // individual removes above already cleared the app's Preferences keys
+  }
+  clearBrowserAppStorage()
 }
 
 export async function getSetting(key: string): Promise<string | null> {

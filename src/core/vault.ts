@@ -65,6 +65,94 @@ export interface OpenedVault {
   migrated: boolean;
 }
 
+export interface PinAttemptState {
+  failedAttempts: number;
+  /** Epoch milliseconds; 0 when no lockout is active. */
+  lockoutUntil: number;
+  /** Highest wall-clock time observed while enforcing PIN retries. */
+  lastObservedWallTime: number;
+}
+
+export const PIN_MAX_ATTEMPTS = 10
+
+export const PIN_BACKOFF_MS: Readonly<Record<number, number>> = Object.freeze({
+  1: 0,
+  2: 0,
+  3: 0,
+  4: 30_000,
+  5: 60_000,
+  6: 300_000,
+  7: 900_000,
+  8: 3_600_000,
+  9: 3_600_000
+})
+
+export function createPinAttemptState(now = Date.now()): PinAttemptState {
+  return { failedAttempts: 0, lockoutUntil: 0, lastObservedWallTime: now }
+}
+
+export function normalizePinAttemptState(raw: unknown, now = Date.now()): PinAttemptState {
+  const input = raw as Partial<PinAttemptState> | null
+  const failedAttempts =
+    typeof input?.failedAttempts === 'number' && Number.isFinite(input.failedAttempts)
+      ? Math.min(PIN_MAX_ATTEMPTS, Math.max(0, Math.trunc(input.failedAttempts)))
+      : 0
+  const lockoutUntil =
+    typeof input?.lockoutUntil === 'number' && Number.isFinite(input.lockoutUntil) && input.lockoutUntil > 0
+      ? Math.trunc(input.lockoutUntil)
+      : 0
+  const lastObservedWallTime =
+    typeof input?.lastObservedWallTime === 'number' &&
+    Number.isFinite(input.lastObservedWallTime) &&
+    input.lastObservedWallTime > 0
+      ? Math.trunc(input.lastObservedWallTime)
+      : now
+  return { failedAttempts, lockoutUntil, lastObservedWallTime }
+}
+
+export function reconcilePinAttemptState(state: PinAttemptState, now = Date.now()): PinAttemptState {
+  if (now < state.lastObservedWallTime) {
+    const backwardDelta = state.lastObservedWallTime - now
+    const lockoutUntil = state.lockoutUntil > now ? state.lockoutUntil + backwardDelta : 0
+    return {
+      failedAttempts: state.failedAttempts,
+      lockoutUntil,
+      lastObservedWallTime: state.lastObservedWallTime
+    }
+  }
+  return {
+    failedAttempts: state.failedAttempts,
+    lockoutUntil: state.lockoutUntil,
+    lastObservedWallTime: now
+  }
+}
+
+export function recordFailedPinAttempt(state: PinAttemptState, now = Date.now()): PinAttemptState {
+  const base = reconcilePinAttemptState(state, now)
+  const failedAttempts = Math.min(PIN_MAX_ATTEMPTS, base.failedAttempts + 1)
+  if (failedAttempts >= PIN_MAX_ATTEMPTS) {
+    return { failedAttempts, lockoutUntil: 0, lastObservedWallTime: Math.max(base.lastObservedWallTime, now) }
+  }
+  const delay = PIN_BACKOFF_MS[failedAttempts] ?? 0
+  return {
+    failedAttempts,
+    lockoutUntil: delay > 0 ? now + delay : 0,
+    lastObservedWallTime: Math.max(base.lastObservedWallTime, now)
+  }
+}
+
+export function resetPinAttemptState(now = Date.now()): PinAttemptState {
+  return createPinAttemptState(now)
+}
+
+export function pinLockoutRemainingMs(state: PinAttemptState, now = Date.now()): number {
+  return Math.max(0, state.lockoutUntil - now)
+}
+
+function zeroBytes(bytes: Uint8Array): void {
+  bytes.fill(0)
+}
+
 const KDF_PARAMS = { N: 16384, r: 8, p: 1 } as const
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -106,15 +194,26 @@ function sealSecretBytes(key: Uint8Array, secret: WalletSecret): EncryptedBlob {
 
 export function sealVaultSecret(vaultKey: string, secret: WalletSecret): EncryptedBlob {
   if (!isWalletSecret(secret)) throw new Error('Wallet secret is malformed')
-  return sealSecretBytes(decodeVaultKey(vaultKey), secret)
+  const keyBytes = decodeVaultKey(vaultKey)
+  try {
+    return sealSecretBytes(keyBytes, secret)
+  } finally {
+    zeroBytes(keyBytes)
+  }
 }
 
 export function unsealVaultSecret(vaultKey: string, sealed: EncryptedBlob): WalletSecret {
+  const keyBytes = decodeVaultKey(vaultKey)
+  let plaintext: Uint8Array | null = null
   let parsed: unknown
   try {
-    parsed = JSON.parse(decoder.decode(decryptBytes(decodeVaultKey(vaultKey), sealed)))
+    plaintext = decryptBytes(keyBytes, sealed)
+    parsed = JSON.parse(decoder.decode(plaintext))
   } catch {
     throw new Error('Unable to decrypt wallet secret')
+  } finally {
+    zeroBytes(keyBytes)
+    if (plaintext) zeroBytes(plaintext)
   }
   if (!isWalletSecret(parsed)) throw new Error('Wallet secret is malformed')
   return parsed
@@ -184,38 +283,53 @@ export async function createVault(payload: VaultPayload, pin: string): Promise<{
   }
   const salt = randomBytes(16)
   const pinKey = await derivePinKey(pin, salt, KDF_PARAMS)
-  const file = buildV2File(
-    {
-      kdf: {
-        algorithm: 'scrypt',
-        salt: binToBase64(salt),
-        N: KDF_PARAMS.N,
-        r: KDF_PARAMS.r,
-        p: KDF_PARAMS.p
+  try {
+    const file = buildV2File(
+      {
+        kdf: {
+          algorithm: 'scrypt',
+          salt: binToBase64(salt),
+          N: KDF_PARAMS.N,
+          r: KDF_PARAMS.r,
+          p: KDF_PARAMS.p
+        },
+        wrappedKey: encryptBytes(pinKey, vaultKeyBytes)
       },
-      wrappedKey: encryptBytes(pinKey, vaultKeyBytes)
-    },
-    vaultKeyBytes,
-    payload.wallets,
-    sealedSecrets
-  )
-  return { file, vaultKey }
+      vaultKeyBytes,
+      payload.wallets,
+      sealedSecrets
+    )
+    return { file, vaultKey }
+  } finally {
+    zeroBytes(pinKey)
+    zeroBytes(vaultKeyBytes)
+  }
 }
 
 export async function unlockVaultWithPin(file: StoredVault, pin: string): Promise<OpenedVault> {
   if ((file.version !== 1 && file.version !== 2) || file.kdf.algorithm !== 'scrypt') throw new Error('Unsupported vault format')
   const pinKey = await derivePinKey(pin, base64ToBin(file.kdf.salt), { N: file.kdf.N, r: file.kdf.r, p: file.kdf.p })
-  let vaultKeyBytes: Uint8Array
+  let vaultKeyBytes: Uint8Array | null = null
   try {
-    vaultKeyBytes = decryptBytes(pinKey, file.wrappedKey)
-  } catch {
-    throw new Error('Incorrect PIN')
+    try {
+      vaultKeyBytes = decryptBytes(pinKey, file.wrappedKey)
+    } catch {
+      throw new Error('Incorrect PIN')
+    }
+    return openVault(file, vaultKeyBytes)
+  } finally {
+    zeroBytes(pinKey)
+    if (vaultKeyBytes) zeroBytes(vaultKeyBytes)
   }
-  return openVault(file, vaultKeyBytes)
 }
 
 export function decryptVaultWithKey(file: StoredVault, vaultKey: string): OpenedVault {
-  return openVault(file, decodeVaultKey(vaultKey))
+  const keyBytes = decodeVaultKey(vaultKey)
+  try {
+    return openVault(file, keyBytes)
+  } finally {
+    zeroBytes(keyBytes)
+  }
 }
 
 function openVault(file: StoredVault, vaultKeyBytes: Uint8Array): OpenedVault {
@@ -223,11 +337,15 @@ function openVault(file: StoredVault, vaultKeyBytes: Uint8Array): OpenedVault {
   const vaultKey = binToBase64(vaultKeyBytes)
   if (file.version === 2) {
     let wallets: WalletMetadata[]
+    let plaintext: Uint8Array | null = null
     try {
-      wallets = parseWallets(decryptBytes(vaultKeyBytes, file.metadata))
+      plaintext = decryptBytes(vaultKeyBytes, file.metadata)
+      wallets = parseWallets(plaintext)
     } catch (error) {
       if (error instanceof Error && error.message === 'Wallet vault is malformed') throw error
       throw new Error('Unable to decrypt wallet vault')
+    } finally {
+      if (plaintext) zeroBytes(plaintext)
     }
     if (!file.secrets || typeof file.secrets !== 'object') throw new Error('Wallet vault is malformed')
     for (const wallet of wallets) {
@@ -243,11 +361,15 @@ function openVault(file: StoredVault, vaultKeyBytes: Uint8Array): OpenedVault {
   }
   if (file.version !== 1) throw new Error('Unsupported vault format')
   let payload: VaultPayload
+  let plaintext: Uint8Array | null = null
   try {
-    payload = parseLegacyPayload(decryptBytes(vaultKeyBytes, file.vault))
+    plaintext = decryptBytes(vaultKeyBytes, file.vault)
+    payload = parseLegacyPayload(plaintext)
   } catch (error) {
     if (error instanceof Error && error.message === 'Wallet vault is malformed') throw error
     throw new Error('Unable to decrypt wallet vault')
+  } finally {
+    if (plaintext) zeroBytes(plaintext)
   }
   const sealedSecrets: Record<string, EncryptedBlob> = {}
   for (const wallet of payload.wallets) {
@@ -270,10 +392,15 @@ export async function rewrapVaultPin(file: StoredVault, vaultKey: string, newPin
   const keyBytes = decodeVaultKey(vaultKey)
   const salt = randomBytes(16)
   const pinKey = await derivePinKey(newPin, salt, KDF_PARAMS)
-  return {
-    ...file,
-    kdf: { algorithm: 'scrypt', salt: binToBase64(salt), N: KDF_PARAMS.N, r: KDF_PARAMS.r, p: KDF_PARAMS.p },
-    wrappedKey: encryptBytes(pinKey, keyBytes)
+  try {
+    return {
+      ...file,
+      kdf: { algorithm: 'scrypt', salt: binToBase64(salt), N: KDF_PARAMS.N, r: KDF_PARAMS.r, p: KDF_PARAMS.p },
+      wrappedKey: encryptBytes(pinKey, keyBytes)
+    }
+  } finally {
+    zeroBytes(pinKey)
+    zeroBytes(keyBytes)
   }
 }
 
@@ -289,13 +416,17 @@ export function updateVaultData(
   sealedSecrets: Record<string, EncryptedBlob>
 ): StoredVaultV2 {
   const keyBytes = decodeVaultKey(vaultKey)
-  if (file.version !== 2) throw new Error('Unsupported vault format')
-  if (!wallets.every(isWalletMetadata)) throw new Error('Wallet vault is malformed')
-  const nextSecrets: Record<string, EncryptedBlob> = {}
-  for (const wallet of wallets) {
-    const sealed = sealedSecrets[wallet.id]
-    if (!isEncryptedBlob(sealed)) throw new Error(`Missing secret for wallet ${wallet.id}`)
-    nextSecrets[wallet.id] = sealed
+  try {
+    if (file.version !== 2) throw new Error('Unsupported vault format')
+    if (!wallets.every(isWalletMetadata)) throw new Error('Wallet vault is malformed')
+    const nextSecrets: Record<string, EncryptedBlob> = {}
+    for (const wallet of wallets) {
+      const sealed = sealedSecrets[wallet.id]
+      if (!isEncryptedBlob(sealed)) throw new Error(`Missing secret for wallet ${wallet.id}`)
+      nextSecrets[wallet.id] = sealed
+    }
+    return buildV2File(file, keyBytes, wallets, nextSecrets)
+  } finally {
+    zeroBytes(keyBytes)
   }
-  return buildV2File(file, keyBytes, wallets, nextSecrets)
 }
