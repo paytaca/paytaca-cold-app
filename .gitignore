@@ -19,6 +19,7 @@ src-capacitor/ios/App/CapApp-SPM/symlinks/
 .env.*
 .env*
 *.local
+!.env.example
 
 # Android Signing & Secrets
 *.keystore

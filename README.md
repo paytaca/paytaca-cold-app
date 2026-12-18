@@ -19,11 +19,11 @@ For system design, security boundaries, BSMS/PSBT protocols, and build invariant
 
 You have two options: build the APK yourself from source, or download a prebuilt APK from GitHub. Either way, prepare the APK on a network-connected computer and transfer it to the offline device locally (for example over Bluetooth), then install it there.
 
-### Option A — Build the APK from source
+### Option A — Build from source
 
 On a network-connected computer:
 
-1. Install the prerequisites: **Node 22+** (Node 22.18+ or 24.11+ avoids engine warnings from some dev tooling), the **Android SDK**, and **JDK 21+**. `npm run build:android` automatically uses Android Studio's bundled JDK 21 if the shell's default Java is older.
+1. Install the prerequisites: **Node 22+** (Node 22.18+ or 24.11+ avoids engine warnings from some dev tooling), plus **Android SDK** + **JDK 21+** (for Android) or **Xcode** (for iOS). `npm run build:android` automatically uses Android Studio's bundled JDK 21 if the shell's default Java is older.
 2. Clone the repository and enter it:
    ```bash
    git clone <repository-url> paytaca-cold
@@ -33,21 +33,31 @@ On a network-connected computer:
    ```bash
    npm install
    ```
-4. Build the Android APK:
+4. Configure your bundle identifier (required for iOS, optional for Android):
    ```bash
-   npm run build:android
+   cp .env.example .env
    ```
-   The unsigned APK is written under `src-capacitor/android/app/build/outputs/apk/`.
-5. Sign the unsigned APK with your own keystore (Android). For example, using `apksigner` from the Android SDK build-tools:
-   ```bash
-   ~/Library/Android/sdk/build-tools/35.0.0/apksigner sign \
-     --ks ~/.android/testing-key-only.jks \
-     --ks-pass pass:12345678 \
-     --out app-signed.apk \
-     src-capacitor/android/app/build/outputs/apk/release/app-release-unsigned.apk
-   ```
-   Replace the build-tools version, keystore path, and `--ks-pass` with your own values.
-6. Continue with **Transfer and install** below.
+   Open `.env` and set `APP_BUNDLE_ID` to your own unique reverse-DNS identifier (for example `com.yourname.paytacacold`) **before** running your first native build:
+   - **Why this matters for iOS:** Apple globally locks every Bundle Identifier registered to a developer account (including free Xcode Personal Teams). Using a unique `APP_BUNDLE_ID` ensures `src-capacitor/ios/` initializes with an identifier you can sign in Xcode. If you skip this step and generate `src-capacitor/ios/` with the default placeholder, you will need to update the **Bundle Identifier** manually in Xcode under **App > Signing & Capabilities** (or delete `src-capacitor/ios/` and rebuild after setting `.env`).
+5. Build for your target platform:
+   - **Android:**
+     ```bash
+     npm run build:android
+     ```
+     The unsigned APK is written under `src-capacitor/android/app/build/outputs/apk/`. Sign it with your own keystore using `apksigner` from the Android SDK build-tools:
+     ```bash
+     ~/Library/Android/sdk/build-tools/35.0.0/apksigner sign \
+       --ks ~/.android/testing-key-only.jks \
+       --ks-pass pass:12345678 \
+       --out app-signed.apk \
+       src-capacitor/android/app/build/outputs/apk/release/app-release-unsigned.apk
+     ```
+     Replace the build-tools version, keystore path, and `--ks-pass` with your own values, then continue with **Transfer and install** below.
+   - **iOS:**
+     ```bash
+     npm run build:ios
+     ```
+     Open `src-capacitor/ios/App/App.xcworkspace` in Xcode, select your **Team** (such as your Personal Team) under **Signing & Capabilities**, connect your offline iOS device via USB cable, and build/run directly onto the device.
 
 ### Option B — Download the APK from GitHub
 
