@@ -6,7 +6,7 @@
         <div class="wallet-card__glow wallet-card__glow--two" />
 
         <div class="wallet-card__top">
-          <span class="wallet-card__eyebrow">{{ $t('home.wallet_card.eyebrow') }}</span>
+          <span class="wallet-card__eyebrow">{{ $t('home.wallet_card.eyebrow') }} </span>
           <div class="wallet-card__switcher" role="group" :aria-label="$t('home.wallet_card.switcher_aria')">
             <button
               type="button"
@@ -35,13 +35,13 @@
           </div>
           <div class="pc-grow">
             <div class="wallet-card__name">{{ wallet.name }}</div>
-            <div class="wallet-card__source">{{ $t('home.wallet_card.source_line', { source: sourceLabel }) }}</div>
+            <div class="wallet-card__source">{{ $t('home.wallet_card.source_line', { source: sourceLabel }) }} · m/44'/145'/0' · {{ wallet.fingerprint }} </div>
           </div>
         </div>
 
         <div class="wallet-card__divider" />
 
-        <div class="wallet-card__meta">
+        <!-- <div class="wallet-card__meta">
           <div>
             <span class="wallet-card__meta-label">{{ $t('home.wallet_card.master_fingerprint') }}</span>
             <span class="wallet-card__meta-value mono">{{ wallet.fingerprint }}</span>
@@ -50,7 +50,7 @@
             <span class="wallet-card__meta-label">{{ $t('home.wallet_card.derivation') }}</span>
             <span class="wallet-card__meta-value mono">m/44'/145'/0'</span>
           </div>
-        </div>
+        </div> -->
 
         <div class="wallet-card__export-row">
           <router-link :to="{ path: '/receive' }" class="wallet-card__export">
