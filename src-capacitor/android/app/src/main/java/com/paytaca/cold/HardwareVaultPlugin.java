@@ -147,7 +147,7 @@ public class HardwareVaultPlugin extends Plugin {
             return;
         }
 
-        String reason = call.getString("reason", "Unlock Paytaca Cold");
+        String reason = call.getString("reason", "Unlock with Fingerprint");
         boolean requireUserAuth = prefs.getBoolean(PREF_REQUIRE_AUTH, true);
 
         byte[] ciphertext;
@@ -468,8 +468,8 @@ public class HardwareVaultPlugin extends Plugin {
 
         boolean allowDeviceCredential = isDeviceCredentialAllowed();
         BiometricPrompt.PromptInfo.Builder promptBuilder = new BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Paytaca Cold")
-            .setSubtitle(reason)
+            .setTitle("Unlock with Fingerprint")
+            // .setSubtitle(reason)
             .setConfirmationRequired(false);
 
         if (allowDeviceCredential) {

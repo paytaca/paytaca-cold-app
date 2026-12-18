@@ -29,6 +29,7 @@ import {
   type HardwareStorageTier
 } from 'src/core/hardware-security'
 import { isLegacyVaultKeyForVault, shouldCreateHardwareVaultKey } from 'src/core/hardware-vault'
+import { setNativeNightMode } from 'src/core/screen-security'
 import {
   createVault,
   decryptVaultWithKey,
@@ -147,9 +148,23 @@ export const useWalletStore = defineStore('wallet', () => {
   const pinLockedForMs = lockoutRemainingMs
 
   let lockoutTicker: ReturnType<typeof setInterval> | null = null
+  let appliedNativeTheme: ThemeMode | null = null
+  let nativeThemeRequest = 0
 
   function applyTheme(): void {
     Dark.set(effectiveTheme.value === 'dark')
+    if (!isNativePlatform()) return
+    const mode = themeMode.value
+    if (appliedNativeTheme === mode) return
+    appliedNativeTheme = mode
+    const request = ++nativeThemeRequest
+    void setNativeNightMode(mode)
+      .then((applied) => {
+        if (request === nativeThemeRequest && !applied) appliedNativeTheme = null
+      })
+      .catch(() => {
+        if (request === nativeThemeRequest) appliedNativeTheme = null
+      })
   }
 
   function stopLockoutTicker(): void {

@@ -26,6 +26,13 @@ const env = vi.hoisted(() => ({
   } as HardwareSecurityCapabilities
 }))
 
+const themeMocks = vi.hoisted(() => ({
+  calls: [] as string[],
+  applied: true,
+  deferred: false,
+  pending: [] as Array<(applied: boolean) => void>
+}))
+
 const storageMocks = vi.hoisted(() => ({
   authenticateBiometric: vi.fn(async () => undefined),
   checkBiometrics: vi.fn(async () => ({
@@ -64,6 +71,18 @@ const storageMocks = vi.hoisted(() => ({
 }))
 
 vi.mock('../src/core/storage', () => storageMocks)
+
+vi.mock('../src/core/screen-security', () => ({
+  setNativeNightMode: vi.fn((mode: string) => {
+    themeMocks.calls.push(mode)
+    if (themeMocks.deferred) {
+      return new Promise<boolean>((resolve) => {
+        themeMocks.pending.push(resolve)
+      })
+    }
+    return Promise.resolve(themeMocks.applied)
+  })
+}))
 
 vi.mock('../src/core/hardware-security', () => ({
   deleteHardwareVaultKey: vi.fn(async () => {
@@ -138,6 +157,10 @@ beforeEach(() => {
   env.deleteHardwareCalls = 0
   env.removeSecureCalls = 0
   env.setSecureCalls.length = 0
+  themeMocks.calls.length = 0
+  themeMocks.applied = true
+  themeMocks.deferred = false
+  themeMocks.pending.length = 0
   env.biometricAvailable = true
   env.capabilities = {
     platform: 'android',
@@ -231,5 +254,53 @@ describe('wallet hardware vault integration', () => {
     expect(env.hardwareKey).toBeNull()
     expect(store.biometricEnabled).toBe(false)
     expect(store.hardwareVaultActive).toBe(false)
+  })
+
+  it('syncs each selected theme mode once and retries after a failed sync', async () => {
+    const store = await loadStore()
+    await store.initialize()
+    expect(themeMocks.calls).toEqual(['dark'])
+
+    await store.setTheme('light')
+    store.applyTheme()
+    await store.setTheme('light')
+    await store.setTheme('system')
+    expect(themeMocks.calls).toEqual(['dark', 'light', 'system'])
+
+    await store.setTheme('dark')
+    await store.setTheme('dark')
+    expect(themeMocks.calls).toEqual(['dark', 'light', 'system', 'dark'])
+
+    themeMocks.applied = false
+    await store.setTheme('light')
+    expect(themeMocks.calls).toEqual(['dark', 'light', 'system', 'dark', 'light'])
+    await Promise.resolve()
+
+    themeMocks.applied = true
+    store.applyTheme()
+    expect(themeMocks.calls).toEqual(['dark', 'light', 'system', 'dark', 'light', 'light'])
+    await Promise.resolve()
+
+    store.applyTheme()
+    expect(themeMocks.calls).toEqual(['dark', 'light', 'system', 'dark', 'light', 'light'])
+  })
+
+  it('ignores a stale native theme failure after a newer request', async () => {
+    const store = await loadStore()
+    themeMocks.deferred = true
+    await store.initialize()
+    await store.setTheme('light')
+    expect(themeMocks.calls).toEqual(['dark', 'light'])
+    expect(themeMocks.pending).toHaveLength(2)
+
+    themeMocks.pending[0]!(false)
+    await Promise.resolve()
+    store.applyTheme()
+    expect(themeMocks.calls).toEqual(['dark', 'light'])
+
+    themeMocks.pending[1]!(true)
+    await Promise.resolve()
+    store.applyTheme()
+    expect(themeMocks.calls).toEqual(['dark', 'light'])
   })
 })

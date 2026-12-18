@@ -173,7 +173,7 @@ export async function protectHardwareVaultKey(
     : null
 }
 
-export async function unlockHardwareVaultKey(reason = 'Unlock Paytaca Cold'): Promise<string> {
+export async function unlockHardwareVaultKey(reason = 'Unlock with Fingerprint'): Promise<string> {
   requireBridge()
   const result = await getHardwareVaultPlugin().unlockVaultKey({ reason })
   if (!isValidVaultKey(result?.vaultKeyBase64)) throw new Error('Hardware vault returned an invalid key')

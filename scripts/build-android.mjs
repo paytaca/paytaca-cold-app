@@ -30,16 +30,18 @@ function javaMajor(home) {
 }
 
 const home = process.env.HOME || process.env.USERPROFILE || ''
+
 const candidates = [
   process.env.JAVA_HOME,
-  '/Applications/Android Studio.app/Contents/jbr/Contents/Home',
-  home && join(home, 'Applications/Android Studio.app/Contents/jbr/Contents/Home'),
   '/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home',
   '/usr/local/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home',
+  '/Applications/Android Studio.app/Contents/jbr/Contents/Home',
+  home && join(home, 'Applications/Android Studio.app/Contents/jbr/Contents/Home'),
   '/usr/lib/jvm/java-21-openjdk-amd64',
   '/usr/lib/jvm/java-21-openjdk-arm64',
   '/usr/lib/jvm/java-21-openjdk'
 ].filter(Boolean)
+
 
 let selectedHome = null
 let selectedMajor = null
