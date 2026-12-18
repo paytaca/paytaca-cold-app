@@ -6,6 +6,7 @@ import { Capacitor } from '@capacitor/core'
 import { Preferences } from '@capacitor/preferences'
 import { BiometricAuth } from '@aparajita/capacitor-biometric-auth'
 import { SecureStoragePlugin } from 'capacitor-secure-storage-plugin'
+import { deleteHardwareVaultKey } from './hardware-security'
 import type { PinAttemptState, StoredVault } from './vault'
 
 const VAULT_KEY = 'paytaca-cold.vault'
@@ -73,6 +74,11 @@ export async function saveVaultFile(file: StoredVault): Promise<void> {
 export async function removeVaultFile(): Promise<void> {
   await prefRemove(VAULT_KEY)
   await removeSecureVaultKey()
+  try {
+    await deleteHardwareVaultKey()
+  } catch {
+    // best effort; the vault file itself is already gone
+  }
 }
 
 export async function loadPinAttemptState(): Promise<PinAttemptState | null> {

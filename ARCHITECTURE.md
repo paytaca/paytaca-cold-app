@@ -24,7 +24,9 @@ src/
     psbt.ts              strict BIP174 codec, analysis, P2PKH signing
     ur.ts                BC-UR encode/decode + minimal CBOR byte-string codec
     vault.ts             AES-GCM vault, per-wallet sealed secrets, scrypt PIN wrapping
-    storage.ts           Preferences / secure storage / biometric adapters
+    storage.ts           Preferences / secure storage / biometric / hardware-vault adapters
+    hardware-security.ts native HardwareVault capability and envelope bridge
+    hardware-vault.ts    hardware-wrapper migration decisions
     format.ts            BCH, sats, token and address formatting
     clipboard.ts         local clipboard copy helper
     screen-security.ts   Capacitor screen-protection plugin bridge
@@ -99,7 +101,7 @@ The Capacitor projects live in `src-capacitor/` and have their own `package.json
 - **i18n:** `vue-i18n` v11 in Composition API mode (`legacy: false`), typed via `MessageSchema`, with en-US domain modules. Conventions and examples live in [`src/i18n/README.md`](src/i18n/README.md); `src/pages/SettingsPage.vue` is the reference migration.
 - **Crypto:** `@bitauth/libauth` 3.0.0 for BIP39, BIP32/BIP44, CashAddr, CashToken decoding and BCH signing serialization/signatures; `@noble/hashes` + `@noble/ciphers` for the encrypted vault; `@asoltys/bip38` for BIP38 decryption
 - **QR:** `@ngraveio/bc-ur` 1.1.13 (the version Paytaca uses) with a small in-repo CBOR byte-string codec; local canvas QR rendering for pairing/xpub, `@bitjson/qr-code` web component with centered BCH / CashToken logos for receive-address QRs; `@zxing/browser` + `@zxing/library` for fully bundled camera scanning
-- **Mobile:** Capacitor 9 (`com.paytaca.cold`), Preferences, Haptics, biometric auth, secure storage
+- **Mobile:** Capacitor 9 (`com.paytaca.cold`), Preferences, Haptics, biometric auth, secure storage, and a local `HardwareVault` plugin for Android Keystore / iOS Keychain protection
 
 ## Security Model & Invariants
 
@@ -145,13 +147,28 @@ npm run audit:offline
 ### Key storage and memory lifecycle
 
 - Wallet secrets are encrypted individually with AES-256-GCM under a random vault key. Wallet metadata is encrypted separately from the per-wallet secret ciphertexts.
-- The vault key is wrapped with a scrypt-derived key from the 6-digit PIN, and optionally kept in OS secure storage for biometric unlock.
+- The vault key is wrapped with a scrypt-derived key from the 6-digit PIN. When biometric unlock is enabled, a second auth-bound copy is stored in native hardware-backed storage; the PIN path remains the authoritative fallback.
 - Unlocking decrypts only non-secret metadata; a seed/WIF is decrypted on demand for signing or an explicitly revealed backup, and is never persisted in plaintext or kept in persisted Pinia state.
 - The vault key lives in memory only and is not part of Pinia state.
 - Legacy v1 vaults are upgraded on unlock: the old payload is opened once, each secret is re-sealed separately, and the v2 vault is saved under the same vault key.
 - Decrypted keys, the pending PSBT and the signed PSBT exist only while unlocked / on the signing flow. Locking, backgrounding, or exiting clears them; the signed PSBT is erased when leaving the signed QR screen.
 - A revealed backup exists in component memory only while displayed and is cleared on hide, 60-second auto-hide, wallet switch, and unmount.
-- PIN retry state (`failedAttempts`, `lockoutUntil`, `lastObservedWallTime`) is persisted in Preferences. Attempts 1–3 retry immediately; attempts 4–9 apply 30 s, 1 min, 5 min, 15 min, and 1 hour lockouts. A valid PIN resets the counter and clears the lockout immediately. Each failed verification persists the incremented counter and lockout before returning an error. Clock rollback (`Date.now() < lastObservedWallTime`) extends any active lockout by the backward delta while keeping `lastObservedWallTime` monotonic, so moving the device clock back cannot unlock early. The 10th failed attempt permanently wipes the encrypted vault, wallet metadata, persisted Preferences, and the OS secure-storage biometric key, zeroes transient `Uint8Array` key buffers, clears in-memory state, and returns the app to onboarding.
+- PIN retry state (`failedAttempts`, `lockoutUntil`, `lastObservedWallTime`) is persisted in Preferences. Attempts 1–3 retry immediately; attempts 4–9 apply 30 s, 1 min, 5 min, 15 min, and 1 hour lockouts. A valid PIN resets the counter and clears the lockout immediately. Each failed verification persists the incremented counter and lockout before returning an error. Clock rollback (`Date.now() < lastObservedWallTime`) extends any active lockout by the backward delta while keeping `lastObservedWallTime` monotonic, so moving the device clock back cannot unlock early. The 10th failed attempt permanently wipes the encrypted vault, wallet metadata, persisted Preferences, the legacy OS secure-storage biometric key, and the hardware-vault wrapper and Keystore/Keychain key, zeroes transient `Uint8Array` key buffers, clears in-memory state, and returns the app to onboarding.
+
+### Hardware-backed vault wrapper
+
+- `src/core/hardware-security.ts` exposes a platform-neutral `HardwareVault` Capacitor bridge. Web builds return `web_fallback` and never call native code.
+- Android registers `HardwareVaultPlugin`:
+  - Generates an AES-256-GCM Android Keystore key, trying StrongBox first and falling back to TEE-backed storage.
+  - Inspects `KeyInfo.getSecurityLevel()` on API 31+ and `KeyInfo.isInsideSecureHardware()` on older releases to report `strongbox`, `tee`, or `software_keystore`.
+  - Stores the wrapped vault key and IV in native SharedPreferences; the key binds to `BiometricPrompt` via `CryptoObject` and requests invalidation on biometric enrollment changes where the platform supports it.
+- iOS registers `HardwareVaultPlugin`:
+  - Stores the vault key in a device-only Keychain item guarded by `SecAccessControl` (`kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly` with `.userPresence`).
+  - Uses `LocalAuthentication` for enrollment confirmation and Keychain unlocking; reports `secure_enclave` when the Secure Enclave is available, otherwise `software_keystore`.
+- The hardware wrapper is a real second unlock path for biometric/device-credential unlock. The existing scrypt PIN wrapper is unchanged.
+- Existing biometric vaults are migrated on the next successful PIN unlock: the legacy secure-storage copy is verified, wrapped by the hardware plugin, and removed. If hardware protection is unavailable or invalidated, PIN unlock still works and the wrapper is rebuilt.
+- The wrapper is created only when biometric unlock is enabled. Disabling biometric unlock, erasing the app, or wiping after failed PIN attempts removes both the wrapper and its native key.
+- Settings → Security displays the active tier (`PIN vault`, `StrongBox`, `TEE`, `Secure Enclave`, or software/browser fallback). The indicator is informational and never claims hardware backing when the capability probe reports software-only storage.
 
 ### Sensitive screen protection
 
