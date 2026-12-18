@@ -11,8 +11,8 @@
         · {{ summary.inputs.length }} input{{ summary.inputs.length === 1 ? '' : 's' }}
       </div>
       <div class="review-hero__tags">
-        <span class="review-pill"><q-icon name="lan" /> Bitcoin Cash mainnet</span>
-        <span v-if="purposeLabel" class="review-pill"><q-icon name="receipt_long" /> {{ purposeLabel }}</span>
+        <span class="review-pill"><q-icon name="lan" /> Bitcoin Cash</span>
+        <!-- <span v-if="purposeLabel" class="review-pill"><q-icon name="receipt_long" /> {{ purposeLabel }}</span> -->
       </div>
     </section>
 
@@ -346,8 +346,8 @@ const purposeLabel = computed(() => {
   const labels: Record<string, string> = {
     'send-bch': 'Send BCH',
     'send-fungible-assets': 'Send CashTokens',
-    'send-non-fungible-assets': 'Send NFT',
-    'nft genesis': 'NFT genesis'
+    'send-non-fungible-assets': 'Send NFT'
+    // 'nft genesis': 'NFT genesis'
   }
   return labels[purpose.toLowerCase()] ?? purpose
 })
