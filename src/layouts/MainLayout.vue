@@ -60,7 +60,13 @@
       </transition>
     </router-view>
 
-    <nav v-if="showNav" class="pc-bottom-nav" :aria-label="$t('navigation.main_aria')">
+    <nav
+      v-if="showNav"
+      class="pc-bottom-nav"
+      :class="{ 'pc-bottom-nav--hidden': navHidden }"
+      :aria-hidden="navHidden ? 'true' : undefined"
+      :aria-label="$t('navigation.main_aria')"
+    >
       <div class="pc-bottom-nav__inner">
         <router-link to="/" class="pc-nav-item" :class="{ 'pc-nav-item--active': route.name === 'home' }">
           <q-icon name="mdi-shield-home-outline" />
@@ -93,10 +99,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import SigningGuide from 'src/components/SigningGuide.vue'
+import { updateNavScrollState, type NavScrollState } from 'src/core/nav-scroll'
 import { useWalletStore } from 'src/stores/wallet'
 
 const route = useRoute()
@@ -105,7 +112,59 @@ const store = useWalletStore()
 const { t } = useI18n()
 
 const showNav = computed(() => route.meta.nav === true)
+const navHidden = ref(false)
 const helpOpen = ref(false)
+let scrollState: NavScrollState = { hidden: false, anchorY: 0 }
+let scrollRaf = 0
+
+function currentScrollMetrics(): { scrollY: number; maxScrollY: number } {
+  const doc = document.documentElement
+  const scrollY = window.scrollY || doc.scrollTop || 0
+  const maxScrollY = Math.max(0, doc.scrollHeight - window.innerHeight)
+  return { scrollY, maxScrollY }
+}
+
+function resetNavScroll(): void {
+  if (scrollRaf) {
+    window.cancelAnimationFrame(scrollRaf)
+    scrollRaf = 0
+  }
+  const { scrollY, maxScrollY } = currentScrollMetrics()
+  scrollState = { hidden: false, anchorY: Math.min(Math.max(0, scrollY), maxScrollY) }
+  navHidden.value = false
+}
+
+function syncNavScroll(): void {
+  scrollRaf = 0
+  if (!showNav.value) return
+  const { scrollY, maxScrollY } = currentScrollMetrics()
+  scrollState = updateNavScrollState({
+    scrollY,
+    maxScrollY,
+    state: scrollState
+  })
+  navHidden.value = scrollState.hidden
+}
+
+function handleWindowScroll(): void {
+  if (!showNav.value || scrollRaf) return
+  scrollRaf = window.requestAnimationFrame(syncNavScroll)
+}
+
+watch(() => route.fullPath, resetNavScroll)
+
+onMounted(() => {
+  resetNavScroll()
+  window.addEventListener('scroll', handleWindowScroll, { passive: true })
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('scroll', handleWindowScroll)
+  if (scrollRaf) {
+    window.cancelAnimationFrame(scrollRaf)
+    scrollRaf = 0
+  }
+})
 const themeToggleIcon = computed(() => (store.effectiveTheme === 'dark' ? 'light_mode' : 'dark_mode'))
 const themeToggleLabel = computed(() =>
   store.effectiveTheme === 'dark' ? t('navigation.switch_to_light_aria') : t('navigation.switch_to_dark_aria')
@@ -152,6 +211,30 @@ function lockNow(): void {
 
 .pc-header-btn:hover {
   background: color-mix(in srgb, var(--pc-brand) 12%, transparent);
+}
+
+.pc-bottom-nav {
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  will-change: transform, opacity;
+}
+
+.pc-bottom-nav--hidden {
+  transform: translate3d(0, calc(100% + 24px), 0);
+  opacity: 0;
+}
+
+.pc-bottom-nav--hidden .pc-bottom-nav__inner {
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-bottom-nav {
+    transition: opacity 0.12s ease;
+  }
+
+  .pc-bottom-nav--hidden {
+    transform: none;
+  }
 }
 
 .help-dialog {
