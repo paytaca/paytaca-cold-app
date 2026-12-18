@@ -126,6 +126,16 @@
           </span>
           <q-icon name="chevron_right" class="pc-chevron" />
         </button>
+
+        <div class="pc-settings-item settings-item--static">
+          <span class="pc-settings-item__icon"><q-icon name="shield" /></span>
+          <span class="pc-grow">
+            <span class="settings-item__title">{{ $t('settings.security.vault_protection.title') }}</span>
+            <span class="settings-item__desc">
+              {{ vaultProtectionLabel }} · {{ vaultProtectionDescription }}
+            </span>
+          </span>
+        </div>
       </section>
 
       <section class="pc-section-card settings-card">
@@ -179,6 +189,7 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useWalletStore, type ThemeMode } from 'src/stores/wallet'
 import type { WalletMetadata, WalletSource } from 'src/core/wallet'
+import type { HardwareStorageTier } from 'src/core/hardware-security'
 
 type ThemeLabelKey =
   | 'settings.appearance.themes.light'
@@ -190,6 +201,15 @@ type WalletSourceLabelKey =
   | 'settings.wallets.source.wif'
   | 'settings.wallets.source.bip38'
 
+type VaultProtectionLabelKey =
+  | 'settings.security.vault_protection.tiers.pin_only'
+  | 'settings.security.vault_protection.tiers.strongbox'
+  | 'settings.security.vault_protection.tiers.tee'
+  | 'settings.security.vault_protection.tiers.secure_enclave'
+  | 'settings.security.vault_protection.tiers.software_keystore'
+  | 'settings.security.vault_protection.tiers.web_spa'
+  | 'settings.security.vault_protection.tiers.web_fallback'
+
 const router = useRouter()
 const $q = useQuasar()
 const store = useWalletStore()
@@ -198,6 +218,32 @@ const { t } = useI18n()
 const appVersion = '0.1.0'
 const activeWallet = computed(() => store.activeWallet)
 const bioBusy = ref(false)
+
+const vaultProtectionKeys: Record<
+  HardwareStorageTier | 'pin_only' | 'web_spa',
+  VaultProtectionLabelKey
+> = {
+  pin_only: 'settings.security.vault_protection.tiers.pin_only',
+  strongbox: 'settings.security.vault_protection.tiers.strongbox',
+  tee: 'settings.security.vault_protection.tiers.tee',
+  secure_enclave: 'settings.security.vault_protection.tiers.secure_enclave',
+  software_keystore: 'settings.security.vault_protection.tiers.software_keystore',
+  web_spa: 'settings.security.vault_protection.tiers.web_spa',
+  web_fallback: 'settings.security.vault_protection.tiers.web_fallback'
+}
+
+const vaultProtectionLabel = computed(() => {
+  if (store.hardwareSecurity.platform === 'web') return t(vaultProtectionKeys.web_spa)
+  if (!store.biometricEnabled) return t(vaultProtectionKeys.pin_only)
+  if (store.hardwareVaultActive) return t(vaultProtectionKeys[store.hardwareSecurity.storageTier])
+  return t(vaultProtectionKeys.software_keystore)
+})
+
+const vaultProtectionDescription = computed(() =>
+  store.hardwareSecurity.platform === 'web'
+    ? t('settings.security.vault_protection.description_web')
+    : t('settings.security.vault_protection.description')
+)
 
 // Explicit key maps keep every translation key statically greppable while
 // letting labels follow the active locale.

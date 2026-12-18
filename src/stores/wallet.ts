@@ -18,6 +18,19 @@ import {
   setSetting
 } from 'src/core/storage'
 import {
+  deleteHardwareVaultKey,
+  getHardwareSecurityCapabilities,
+  hasHardwareVaultKey,
+  isHardwareVaultBridgeAvailable,
+  protectHardwareVaultKey,
+  unlockHardwareVaultKey,
+  webFallbackCapabilities,
+  type HardwareSecurityCapabilities,
+  type HardwareStorageTier
+} from 'src/core/hardware-security'
+import { isLegacyVaultKeyForVault, shouldCreateHardwareVaultKey } from 'src/core/hardware-vault'
+import { setNativeNightMode } from 'src/core/screen-security'
+import {
   createVault,
   decryptVaultWithKey,
   normalizePinAttemptState,
@@ -112,6 +125,8 @@ export const useWalletStore = defineStore('wallet', () => {
   const biometricEnabled = ref(false)
   const biometricAvailable = ref(false)
   const biometricLabel = ref('Biometrics')
+  const hardwareSecurity = ref<HardwareSecurityCapabilities>(webFallbackCapabilities())
+  const hardwareVaultActive = ref(false)
   const failedAttempts = ref(0)
   const lockoutUntil = ref(0)
   const clockNow = ref(Date.now())
@@ -133,9 +148,23 @@ export const useWalletStore = defineStore('wallet', () => {
   const pinLockedForMs = lockoutRemainingMs
 
   let lockoutTicker: ReturnType<typeof setInterval> | null = null
+  let appliedNativeTheme: ThemeMode | null = null
+  let nativeThemeRequest = 0
 
   function applyTheme(): void {
     Dark.set(effectiveTheme.value === 'dark')
+    if (!isNativePlatform()) return
+    const mode = themeMode.value
+    if (appliedNativeTheme === mode) return
+    appliedNativeTheme = mode
+    const request = ++nativeThemeRequest
+    void setNativeNightMode(mode)
+      .then((applied) => {
+        if (request === nativeThemeRequest && !applied) appliedNativeTheme = null
+      })
+      .catch(() => {
+        if (request === nativeThemeRequest) appliedNativeTheme = null
+      })
   }
 
   function stopLockoutTicker(): void {
@@ -173,13 +202,15 @@ export const useWalletStore = defineStore('wallet', () => {
   async function initialize(): Promise<void> {
     if (ready.value) return
     const now = Date.now()
-    const [file, storedTheme, storedActive, storedBiometric, bio, storedAttempts] = await Promise.all([
+    const [file, storedTheme, storedActive, storedBiometric, bio, storedAttempts, hardware, hardwareKeyExists] = await Promise.all([
       loadVaultFile(),
       getSetting('theme'),
       getSetting('active-wallet'),
       getSetting('biometric-enabled'),
       checkBiometrics(),
-      loadPinAttemptState()
+      loadPinAttemptState(),
+      getHardwareSecurityCapabilities(),
+      hasHardwareVaultKey()
     ])
     const normalized = normalizePinAttemptState(storedAttempts, now)
     const reconciled = reconcilePinAttemptState(normalized, now)
@@ -198,11 +229,20 @@ export const useWalletStore = defineStore('wallet', () => {
     vaultFile.value = file
     hasVault.value = Boolean(file)
     locked.value = Boolean(file)
+    if (!file) {
+      try {
+        await deleteHardwareVaultKey()
+      } catch {
+        // stale wrapper cleanup is best effort
+      }
+    }
     if (storedTheme === 'light' || storedTheme === 'dark' || storedTheme === 'system') themeMode.value = storedTheme
     activeWalletId.value = storedActive ?? ''
     biometricEnabled.value = storedBiometric === 'true'
     biometricAvailable.value = bio.available
     biometricLabel.value = bio.label
+    hardwareSecurity.value = hardware
+    hardwareVaultActive.value = Boolean(file) && biometricEnabled.value && hardwareKeyExists
     applyTheme()
     ready.value = true
   }
@@ -247,6 +287,68 @@ export const useWalletStore = defineStore('wallet', () => {
     return unsealSecretById(id)
   }
 
+  function applyHardwareTier(tier: HardwareStorageTier | null): void {
+    if (!tier) return
+    hardwareSecurity.value = {
+      ...hardwareSecurity.value,
+      storageTier: tier,
+      hardwareBacked: tier === 'strongbox' || tier === 'tee' || tier === 'secure_enclave',
+      bridgeAvailable: true
+    }
+  }
+
+  async function protectBiometricKey(key: string, reason: string): Promise<void> {
+    if (isHardwareVaultBridgeAvailable()) {
+      const tier = await protectHardwareVaultKey(key, true, reason)
+      applyHardwareTier(tier)
+      hardwareVaultActive.value = true
+      await removeSecureVaultKey()
+      return
+    }
+    hardwareVaultActive.value = false
+    await authenticateBiometric(reason)
+    await setSecureVaultKey(key)
+  }
+
+  async function ensureHardwareBiometricKey(key: string): Promise<void> {
+    if (!biometricEnabled.value) return
+    if (!isHardwareVaultBridgeAvailable()) {
+      hardwareVaultActive.value = false
+      await setSecureVaultKey(key)
+      return
+    }
+    const hardwareKeyExists = await hasHardwareVaultKey()
+    if (hardwareKeyExists) {
+      hardwareVaultActive.value = true
+      await removeSecureVaultKey()
+      return
+    }
+    if (
+      !shouldCreateHardwareVaultKey({
+        native: isNativePlatform(),
+        bridgeAvailable: true,
+        biometricEnabled: biometricEnabled.value,
+        hasHardwareKey: hardwareKeyExists
+      })
+    ) {
+      return
+    }
+    const legacyKey = await getSecureVaultKey()
+    try {
+      const tier = await protectHardwareVaultKey(
+        key,
+        true,
+        'Upgrade biometric unlock to hardware-backed storage'
+      )
+      applyHardwareTier(tier)
+      hardwareVaultActive.value = true
+      await removeSecureVaultKey()
+    } catch {
+      hardwareVaultActive.value = false
+      if (!isLegacyVaultKeyForVault(legacyKey, key)) await removeSecureVaultKey()
+    }
+  }
+
   async function setupVault(pending: PendingSetup, pin: string, enableBiometrics: boolean): Promise<void> {
     const payload: VaultPayload = {
       wallets: [pending.metadata],
@@ -263,18 +365,32 @@ export const useWalletStore = defineStore('wallet', () => {
     syncAttemptState(resetAttempts)
     await setSetting('active-wallet', pending.metadata.id)
     await setSetting('theme', themeMode.value)
-    biometricEnabled.value = enableBiometrics && biometricAvailable.value
-    await setSetting('biometric-enabled', String(biometricEnabled.value))
-    if (biometricEnabled.value) {
+    biometricEnabled.value = false
+    hardwareVaultActive.value = false
+    await setSetting('biometric-enabled', 'false')
+    if (enableBiometrics && biometricAvailable.value) {
       try {
-        await authenticateBiometric('Enable biometric unlock for Paytaca Cold')
-        await setSecureVaultKey(key)
+        await protectBiometricKey(key, 'Enable biometric unlock for Paytaca Cold')
+        biometricEnabled.value = true
+        await setSetting('biometric-enabled', 'true')
       } catch {
         biometricEnabled.value = false
+        hardwareVaultActive.value = false
         await setSetting('biometric-enabled', 'false')
+        await removeSecureVaultKey()
+        try {
+          await deleteHardwareVaultKey()
+        } catch {
+          // best effort cleanup
+        }
       }
     } else {
       await removeSecureVaultKey()
+      try {
+        await deleteHardwareVaultKey()
+      } catch {
+        // best effort cleanup
+      }
     }
   }
 
@@ -333,7 +449,7 @@ export const useWalletStore = defineStore('wallet', () => {
     await hydrate(opened)
     const storedActive = await getSetting('active-wallet')
     if (storedActive && opened.wallets.some((wallet) => wallet.id === storedActive)) activeWalletId.value = storedActive
-    if (biometricEnabled.value) await setSecureVaultKey(opened.vaultKey)
+    if (biometricEnabled.value) await ensureHardwareBiometricKey(opened.vaultKey)
   }
 
   async function verifyPin(pin: string): Promise<boolean> {
@@ -350,8 +466,20 @@ export const useWalletStore = defineStore('wallet', () => {
   async function unlockWithBiometrics(): Promise<void> {
     if (!biometricEnabled.value) throw new Error('Biometric unlock is not enabled')
     if (!vaultFile.value) throw new Error('No vault exists on this device')
-    await authenticateBiometric('Unlock Paytaca Cold')
-    const key = await getSecureVaultKey()
+    let key: string | null = null
+    if (isHardwareVaultBridgeAvailable() && (await hasHardwareVaultKey())) {
+      try {
+        key = await unlockHardwareVaultKey('Unlock Paytaca Cold')
+        hardwareVaultActive.value = true
+      } catch (error) {
+        if (!(await hasHardwareVaultKey())) hardwareVaultActive.value = false
+        throw error
+      }
+    } else {
+      hardwareVaultActive.value = false
+      await authenticateBiometric('Unlock Paytaca Cold')
+      key = await getSecureVaultKey()
+    }
     if (!key) throw new Error('Biometric key is missing. Unlock with your PIN.')
     const opened = decryptVaultWithKey(vaultFile.value, key)
     await hydrate(opened)
@@ -413,17 +541,22 @@ export const useWalletStore = defineStore('wallet', () => {
     const nextFile = await rewrapVaultPin(vaultFile.value, key, newPin)
     vaultFile.value = nextFile
     await saveVaultFile(nextFile)
-    if (biometricEnabled.value) await setSecureVaultKey(key)
+    if (biometricEnabled.value) await ensureHardwareBiometricKey(key)
   }
 
   async function setBiometricEnabled(enabled: boolean): Promise<void> {
     const key = requireUnlocked()
     if (enabled) {
       if (!biometricAvailable.value) throw new Error('Biometrics are not available on this device')
-      await authenticateBiometric('Enable biometric unlock for Paytaca Cold')
-      await setSecureVaultKey(key)
+      await protectBiometricKey(key, 'Enable biometric unlock for Paytaca Cold')
     } else {
       await removeSecureVaultKey()
+      hardwareVaultActive.value = false
+      try {
+        await deleteHardwareVaultKey()
+      } catch {
+        // best effort cleanup
+      }
     }
     biometricEnabled.value = enabled
     await setSetting('biometric-enabled', String(enabled))
@@ -446,6 +579,7 @@ export const useWalletStore = defineStore('wallet', () => {
     activeWalletId.value = ''
     locked.value = true
     biometricEnabled.value = false
+    hardwareVaultActive.value = false
     themeMode.value = 'dark'
     applyTheme()
     failedAttempts.value = 0
@@ -512,6 +646,8 @@ export const useWalletStore = defineStore('wallet', () => {
     biometricEnabled,
     biometricAvailable,
     biometricLabel,
+    hardwareSecurity,
+    hardwareVaultActive,
     failedAttempts,
     remainingAttempts,
     lockoutRemainingMs,

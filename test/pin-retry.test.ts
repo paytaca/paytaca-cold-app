@@ -25,6 +25,10 @@ vi.mock('quasar', () => ({
   Dark: { set: vi.fn() }
 }))
 
+vi.mock('src/core/screen-security', () => ({
+  setNativeNightMode: vi.fn(async () => true)
+}))
+
 vi.mock('src/core/storage', () => ({
   authenticateBiometric: vi.fn(async () => undefined),
   checkBiometrics: vi.fn(async () => ({ available: false, label: 'Biometrics' })),

@@ -48,6 +48,20 @@ const settings = {
       disabled_notice: '{biometric} unlock disabled',
       update_failed: 'Unable to change biometric setting'
     },
+    vault_protection: {
+      title: 'Vault protection',
+      description: 'The encrypted vault key is protected by your PIN and, when available, device hardware.',
+      description_web: 'No hardware keystore is available in the browser; the vault is encrypted with your PIN and stored locally.',
+      tiers: {
+        pin_only: 'PIN vault',
+        strongbox: 'Hardware vault · StrongBox',
+        tee: 'Hardware vault · TEE',
+        secure_enclave: 'Hardware vault · Secure Enclave',
+        software_keystore: 'Software vault (fallback)',
+        web_spa: 'Web SPA · PIN vault (browser storage)',
+        web_fallback: 'Browser vault (fallback)'
+      }
+    },
     change_pin: {
       title: 'Change PIN',
       description: 'Re-encrypt the vault key with a new 6-digit PIN'
