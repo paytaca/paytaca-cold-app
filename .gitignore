@@ -18,3 +18,22 @@ src-capacitor/ios/App/CapApp-SPM/symlinks/
 .env
 .env.*
 .env*
+*.local
+
+# Android Signing & Secrets
+*.keystore
+*.jks
+key.properties
+google-services.json
+
+# iOS Signing & Secrets
+*.p12
+*.cer
+*.mobileprovision
+GoogleService-Info.plist
+AuthKey_*.p8
+
+# Electron & Desktop Signing
+*.pfx
+*.cert
+*.pem

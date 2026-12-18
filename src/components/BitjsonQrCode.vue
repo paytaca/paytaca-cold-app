@@ -1,10 +1,25 @@
 <template>
-  <div ref="hostRef" class="bitjson-qr" role="img" :aria-label="label" :style="{ width: `${size}px` }" />
+  <div class="bitjson-qr" role="img" :aria-label="label" :style="{ width: `${size}px` }">
+    <svg
+      v-if="qrData"
+      class="bitjson-qr__svg"
+      :viewBox="qrData.viewBox"
+      preserveAspectRatio="xMidYMid meet"
+      aria-hidden="true"
+    >
+      <path :d="qrData.positionRingsPath" fill="#0b1420" />
+      <path :d="qrData.positionCentersPath" fill="#0b1420" />
+      <path :d="qrData.modulesPath" fill="#0b1420" />
+    </svg>
+    <div v-if="qrData && iconSrc" class="bitjson-qr__icon-layer" aria-hidden="true">
+      <img :src="iconSrc" alt="" decoding="async" class="bitjson-qr__icon" />
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { defineCustomElements } from '@bitjson/qr-code'
+import { computed } from 'vue'
+import { buildBitjsonQrSvg } from 'src/core/bitjson-qr'
 
 const props = withDefaults(
   defineProps<{
@@ -19,85 +34,36 @@ const props = withDefaults(
   }
 )
 
-const hostRef = ref<HTMLDivElement | null>(null)
-let defined = false
-let qrElement: HTMLElement | null = null
-let iconElement: HTMLImageElement | null = null
-
-function ensureQrCodeDefined(): void {
-  if (defined || typeof window === 'undefined' || typeof customElements === 'undefined') return
-  if (!customElements.get('qr-code')) defineCustomElements(window)
-  defined = true
-}
-
-function mountQr(): void {
-  ensureQrCodeDefined()
-  const host = hostRef.value
-  if (!host) return
-  host.replaceChildren()
-
-  const qr = document.createElement('qr-code')
-  qr.setAttribute('contents', props.contents)
-  qr.setAttribute('module-color', '#0b1420')
-  qr.setAttribute('position-ring-color', '#0b1420')
-  qr.setAttribute('position-center-color', '#0b1420')
-  qr.setAttribute('mask-x-to-y-ratio', '1')
-  qr.style.display = 'block'
-  qr.style.width = '100%'
-  qr.style.height = '100%'
-  qr.style.background = 'transparent'
-
-  const icon = document.createElement('img')
-  icon.setAttribute('slot', 'icon')
-  icon.alt = ''
-  icon.decoding = 'async'
-  icon.src = props.iconSrc
-  icon.style.display = 'block'
-  icon.style.width = '100%'
-  icon.style.height = '100%'
-  icon.style.objectFit = 'contain'
-
-  qr.appendChild(icon)
-  host.appendChild(qr)
-  qrElement = qr
-  iconElement = icon
-}
-
-onMounted(mountQr)
-
-onBeforeUnmount(() => {
-  hostRef.value?.replaceChildren()
-  qrElement = null
-  iconElement = null
-})
-
-watch(
-  () => [props.contents, props.iconSrc],
-  () => {
-    if (!qrElement || !iconElement) {
-      mountQr()
-      return
-    }
-    if (qrElement.getAttribute('contents') !== props.contents) {
-      qrElement.setAttribute('contents', props.contents)
-    }
-    if (iconElement.getAttribute('src') !== props.iconSrc) {
-      iconElement.src = props.iconSrc
-    }
-  },
-  { flush: 'post' }
-)
+const qrData = computed(() => buildBitjsonQrSvg(props.contents, Boolean(props.iconSrc)))
 </script>
 
 <style scoped>
 .bitjson-qr {
+  position: relative;
   max-width: 100%;
   aspect-ratio: 1 / 1;
 }
 
-.bitjson-qr :deep(qr-code) {
+.bitjson-qr__svg {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
+  aspect-ratio: 1 / 1;
+}
+
+.bitjson-qr__icon-layer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.bitjson-qr__icon {
+  display: block;
+  width: 18%;
+  height: 18%;
+  object-fit: contain;
 }
 </style>
