@@ -63,7 +63,7 @@
     <nav
       v-if="showNav"
       class="pc-bottom-nav"
-      :class="{ 'pc-bottom-nav--hidden': navHidden }"
+      :class="{ 'pc-bottom-nav--dimmed': navDimmed && !navHidden, 'pc-bottom-nav--hidden': navHidden }"
       :aria-hidden="navHidden ? 'true' : undefined"
       :aria-label="$t('navigation.main_aria')"
     >
@@ -111,11 +111,37 @@ const router = useRouter()
 const store = useWalletStore()
 const { t } = useI18n()
 
+const NAV_INACTIVITY_MS = 6000
+
 const showNav = computed(() => route.meta.nav === true)
 const navHidden = ref(false)
+const navDimmed = ref(false)
 const helpOpen = ref(false)
 let scrollState: NavScrollState = { hidden: false, anchorY: 0 }
 let scrollRaf = 0
+let inactivityTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearInactivityTimer(): void {
+  if (inactivityTimer !== null) {
+    clearTimeout(inactivityTimer)
+    inactivityTimer = null
+  }
+}
+
+function scheduleNavDim(): void {
+  clearInactivityTimer()
+  if (!showNav.value) return
+  inactivityTimer = setTimeout(() => {
+    inactivityTimer = null
+    if (showNav.value) navDimmed.value = true
+  }, NAV_INACTIVITY_MS)
+}
+
+function recordNavActivity(): void {
+  if (!showNav.value) return
+  if (navDimmed.value) navDimmed.value = false
+  scheduleNavDim()
+}
 
 function currentScrollMetrics(): { scrollY: number; maxScrollY: number } {
   const doc = document.documentElement
@@ -132,6 +158,9 @@ function resetNavScroll(): void {
   const { scrollY, maxScrollY } = currentScrollMetrics()
   scrollState = { hidden: false, anchorY: Math.min(Math.max(0, scrollY), maxScrollY) }
   navHidden.value = false
+  navDimmed.value = false
+  if (showNav.value) scheduleNavDim()
+  else clearInactivityTimer()
 }
 
 function syncNavScroll(): void {
@@ -147,7 +176,9 @@ function syncNavScroll(): void {
 }
 
 function handleWindowScroll(): void {
-  if (!showNav.value || scrollRaf) return
+  if (!showNav.value) return
+  recordNavActivity()
+  if (scrollRaf) return
   scrollRaf = window.requestAnimationFrame(syncNavScroll)
 }
 
@@ -156,10 +187,15 @@ watch(() => route.fullPath, resetNavScroll)
 onMounted(() => {
   resetNavScroll()
   window.addEventListener('scroll', handleWindowScroll, { passive: true })
+  window.addEventListener('pointerdown', recordNavActivity, { capture: true, passive: true })
+  window.addEventListener('click', recordNavActivity, { capture: true, passive: true })
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('scroll', handleWindowScroll)
+  window.removeEventListener('pointerdown', recordNavActivity, { capture: true })
+  window.removeEventListener('click', recordNavActivity, { capture: true })
+  clearInactivityTimer()
   if (scrollRaf) {
     window.cancelAnimationFrame(scrollRaf)
     scrollRaf = 0
@@ -214,8 +250,12 @@ function lockNow(): void {
 }
 
 .pc-bottom-nav {
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.32s ease;
   will-change: transform, opacity;
+}
+
+.pc-bottom-nav--dimmed {
+  opacity: 0.24;
 }
 
 .pc-bottom-nav--hidden {
